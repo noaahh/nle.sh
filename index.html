@@ -10,170 +10,7 @@
   <meta property="og:type" content="website" />
   <meta name="color-scheme" content="light dark" />
 
-  <style>
-    :root {
-      --paper: #FFFCF0;   /* flexoki paper */
-      --ink:   #100F0F;   /* flexoki black */
-      --faint: #6F6E69;   /* flexoki base-600 */
-      --red:   #AF3029;   /* flexoki red-600 */
-      /* terrain tints, low to high: forest, meadow, rock, summit */
-      --forest: #4F5E33;
-      --meadow: #7A8547;
-      --rock:   #857862;
-      --summit: #AAA79D;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --paper: #100F0F;
-        --ink:   #CECDC3; /* flexoki base-200 */
-        --faint: #878580; /* flexoki base-500 */
-        --red:   #D14D41; /* flexoki red-400 */
-        --forest: #5F6B45;
-        --meadow: #8A9265;
-        --rock:   #A19681;
-        --summit: #DAD8CE;
-      }
-    }
-
-    @font-face {
-      font-family: "Suisse Intl Local";
-      src: local("Suisse Int'l Medium"),
-           local("Suisse Intl Medium"),
-           local("SuisseIntl-Medium");
-      font-style: normal;
-      font-weight: 500;
-      font-display: swap;
-    }
-
-    body {
-      background: var(--paper);
-      color: var(--ink);
-      font-family: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-      font-size: 12px;
-      line-height: 1.6;
-      max-width: 66ch;
-      margin: 0 auto;
-      padding: 3rem 1.25rem 4rem;
-    }
-
-    header {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      flex-wrap: wrap;
-      gap: 0.25rem 1.5rem;
-      margin-bottom: 2.5rem;
-    }
-
-    h1 {
-      font-family: "Suisse Intl Local", "Helvetica Neue", Helvetica, Arial, sans-serif;
-      font-size: 1.2rem;
-      font-weight: 500;
-      letter-spacing: -0.02em;
-      margin: 0;
-    }
-
-    nav a { margin-left: 1.25ch; }
-    nav a:first-child { margin-left: 0; }
-
-    p { margin: 1rem 0; }
-
-    ul {
-      padding-left: 2ch;
-      margin: 1rem 0;
-    }
-    li { margin: 0.25rem 0; }
-    ul ul { margin: 0.25rem 0; }
-
-    a {
-      color: var(--red);
-      text-decoration: underline;
-      text-underline-offset: 2px;
-    }
-
-    :is(a, canvas):focus-visible {
-      outline: 2px solid var(--red);
-      outline-offset: 2px;
-    }
-
-    .faint { color: var(--faint); }
-
-    pre {
-      color: var(--faint);
-      font-size: 11px;
-      line-height: 1.25;
-      margin: 0;
-      overflow-x: auto;
-      cursor: crosshair;
-      touch-action: pan-y;
-    }
-
-    .profile {
-      position: relative;
-      margin-top: 4rem;
-    }
-
-    .profile .hairline {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 1px;
-      background: var(--red);
-      display: none;
-      pointer-events: none;
-    }
-
-    .profile .readout,
-    .summit {
-      color: var(--red);
-    }
-
-    .profile .readout {
-      position: absolute;
-      top: 0;
-      left: 0;
-      font-size: 11px;
-      display: none;
-      pointer-events: none;
-    }
-
-    /* on wide screens the figure breaks out of the text column */
-    figure {
-      --w: min(96ch, 100vw - 2.5rem);
-      width: var(--w);
-      margin: 2rem 0 0 calc(50% - var(--w) / 2);
-    }
-
-    .terrain {
-      display: block;
-      width: 100%;
-      cursor: grab;
-      touch-action: none;
-    }
-
-    .terrain:active { cursor: grabbing; }
-
-    .terrain-hint { display: block; margin-top: 0.4rem; }
-    .terrain-source { margin-left: 0.6em; color: inherit; }
-
-    .terrain + .profile {
-      margin: 0 auto;
-      width: fit-content;
-      max-width: 100%;
-    }
-
-    figcaption {
-      max-width: 66ch;
-      margin-inline: auto;
-    }
-
-    figcaption {
-      color: var(--faint);
-      font-size: 10px;
-      margin-top: 0.5rem;
-    }
-  </style>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
 
@@ -189,44 +26,39 @@
   <main>
     <p>
       I'm a data engineer at <a href="https://chmedia.ch/" target="_blank" rel="noopener">CH Media</a>
-      in Aarau. Before that I did applied NLP at the
-      <a href="https://www.fhnw.ch/en/about-fhnw/schools/computer-science/institute-for-data-science" target="_blank" rel="noopener">Institute for Data Science at FHNW</a>,
-      and before that I shipped full-stack telecom analytics at
-      <a href="https://www.rohde-schwarz.com" target="_blank" rel="noopener">Rohde &amp; Schwarz</a>.
+      in Aarau. I work on the recommendations behind what you read
+      next and the tools the newsroom uses to understand its own
+      numbers. My corner is mostly the platform underneath, and getting
+      agents to do real work on it. I like getting a system to actually
+      work, and then thinking about what to build next.
     </p>
 
     <p>
-      Weekends happen outside, on gravel roads and ridgelines, mostly
-      to find my limits and move them. The quiet days are for cortados,
-      the loud ones for making the stadium louder.
+      I like software best when there is real machinery on the other
+      end: aircraft, trains, radio networks. Almost seven years at
+      <a href="https://www.rohde-schwarz.com" target="_blank" rel="noopener">Rohde &amp; Schwarz</a>,
+      building full-stack software that plans, runs and analyses mobile
+      network tests. Then research at
+      <a href="https://www.fhnw.ch/en/about-fhnw/schools/computer-science/institute-for-data-science" target="_blank" rel="noopener">FHNW</a>:
+      an AI tutor that learned to see, so it could answer from
+      diagrams and tables and not just text, a way to grade models on
+      medical questions and, my favourite, sorting safety reports at
+      scale for an airline.
     </p>
 
-    <p>Some things I've built:</p>
-    <ul>
-      <li><a href="https://github.com/IPOLE-BAT-CMR-ECG/dl-framework" target="_blank" rel="noopener">Fine-Tuning ECG &amp; CMR Encoders</a>, my bachelor thesis: a modular deep learning pipeline for cardiovascular diagnostics</li>
-      <li><a href="https://www.rohde-schwarz.com/ch/loesungen/critical-infrastructure/mobile-network-testing/stories-insights/article-smartorchestrator-reduce-opex-with-measurement-campaign-automation_257800.html" target="_blank" rel="noopener">SmartOrchestrator</a>, an end-to-end platform that automates mobile-network measurement campaigns</li>
-      <li><a href="https://www.rohde-schwarz.com/ch-en/knowledge-center/videos/smartanalytics-transform-data-into-actionable-insights-video-detailpage_251220-1087699.html" target="_blank" rel="noopener">SmartAnalytics</a>, where I built a custom SQL scripting engine and helped move the product to the cloud</li>
-    </ul>
-
-    <p>Off the clock:</p>
-    <ul>
-      <li><a href="https://turbine.so/" target="_blank" rel="noopener">Turbine</a>, the autopilot for your calendar</li>
-      <li><a href="https://github.com/noaahh/billett" target="_blank" rel="noopener">billett</a>, a self-hosted journey log for Swiss public transport</li>
-      <li><a href="https://github.com/noaahh/38-0-ch" target="_blank" rel="noopener">38-0-ch</a>, a Swiss Super League draft game</li>
-    </ul>
-
-    <p>Some things I believe:</p>
-    <ul>
-      <li>Design for the life you have, not the one in your feed</li>
-      <li>Never drop to zero</li>
-      <li>AI made code cheap. It did not make judgment cheap</li>
-      <li>Understanding is not agreement</li>
-      <li>Not every decision deserves the last 3%</li>
-    </ul>
+    <p class="break">
+      Outside work I run, ride gravel, hike and drink a lot of coffee.
+      I go to the football because a stadium is one of the few places
+      where emotion is the main thing and everyone is there for the
+      same cause.
+    </p>
 
     <p>
-      I keep meaning to start a digital garden.
-      <span class="faint">There is nothing there yet.</span>
+      In August I walked from Schynige Platte to First with friends,
+      with a night camped by a lake on the way. A thunderstorm was
+      forecast, so we planned around it and sat it out in a shelter
+      with a view of our camp. Insane and grounding at once. You can
+      just do things.
     </p>
 
     <figure data-terrain-src="terrain/schynige-platte.json">
@@ -251,8 +83,39 @@ __________/ .   ............... . . .       .
 '---------------'----------------'---------------'------
 0               5                10              15 km</pre>
       </div>
-      <figcaption>Schynige Platte to First, over the Faulhorn. 16.7&nbsp;km, about 930&nbsp;m of climbing. Profile from my watch's barometer, 1 August 2026.<span class="terrain-hint">drag to turn · click to unfold</span></figcaption>
+      <figcaption>Schynige Platte to First, over the Faulhorn. 16.7&nbsp;km, about 930&nbsp;m of climbing. Walked over two days around 1 August 2026, the national holiday. The profile is my watch's barometer, which puts the summit at 2616&nbsp;m. swisstopo says 2681.<span class="terrain-hint">drag to turn · click to unfold</span></figcaption>
     </figure>
+
+    <p class="break">At the moment (November 2026):</p>
+    <ul>
+      <li>Running slowly on purpose. <span class="faint">Longer, not faster.</span></li>
+      <li>A small display that shows which plane is overhead</li>
+      <li>Home Assistant, a set of IKEA sensors and a Kindle as a wall dashboard</li>
+    </ul>
+
+    <p>In my own time I mostly build tools for my own life:</p>
+    <ul>
+      <li><a href="https://turbine.so/" target="_blank" rel="noopener">Turbine</a>, an autopilot for calendars that takes the small decisions off you</li>
+      <li><a href="https://github.com/noaahh/billett" target="_blank" rel="noopener">billett</a>, a log of my train journeys that builds itself from SBB receipts</li>
+      <li><a href="https://github.com/noaahh/38-0-ch" target="_blank" rel="noopener">38-0-ch</a>, a Swiss Super League draft game. <span class="faint">38 games, win them all.</span></li>
+      <li><a href="https://github.com/noaahh/estv-mcp" target="_blank" rel="noopener">estv-mcp</a>, the Swiss tax calculator for AI agents</li>
+    </ul>
+    <p class="faint">
+      Earlier work, <a href="https://github.com/IPOLE-BAT-CMR-ECG/dl-framework" target="_blank" rel="noopener">bachelor thesis</a>
+      included, is in the <a href="https://noaahh.github.io/cv/main.pdf" target="_blank" rel="noopener">cv</a>.
+    </p>
+
+    <p>Some things I try to hold to:</p>
+    <ul>
+      <li>Plan for the life I actually have</li>
+      <li>Keep a minimum, even when the week falls apart</li>
+      <li>Understanding is not agreement</li>
+      <li>Not every decision deserves the last 3%</li>
+    </ul>
+
+    <p class="faint colophon">
+      Hand-written HTML, no build step. I keep meaning to write here.
+    </p>
   </main>
 
   <script src="profile.js" defer></script>

@@ -1,0 +1,184 @@
+:root {
+  --paper: #FFFCF0;   /* flexoki paper */
+  --ink:   #100F0F;   /* flexoki black */
+  --faint: #6F6E69;   /* flexoki base-600 */
+  --red:   #AF3029;   /* flexoki red-600 */
+  /* terrain tints, low to high: forest, meadow, rock, summit */
+  --forest: #4F5E33;
+  --meadow: #7A8547;
+  --rock:   #857862;
+  --summit: #AAA79D;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #100F0F;
+    --ink:   #CECDC3; /* flexoki base-200 */
+    --faint: #878580; /* flexoki base-500 */
+    --red:   #D14D41; /* flexoki red-400 */
+    --forest: #5F6B45;
+    --meadow: #8A9265;
+    --rock:   #A19681;
+    --summit: #DAD8CE;
+  }
+}
+
+@font-face {
+  font-family: "Suisse Intl Local";
+  src: local("Suisse Int'l Medium"),
+       local("Suisse Intl Medium"),
+       local("SuisseIntl-Medium");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  max-width: 66ch;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 2.5rem;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+h1 {
+  font-family: "Suisse Intl Local", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 1.2rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+nav a { margin-left: 1.25ch; }
+nav a:first-child { margin-left: 0; }
+
+p { margin: 0.8rem 0; }
+
+ul {
+  padding-left: 2ch;
+  margin: 0.8rem 0;
+}
+li { margin: 0.15rem 0; }
+ul ul { margin: 0.25rem 0; }
+
+a {
+  color: var(--red);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+:is(a, canvas):focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+
+.faint { color: var(--faint); }
+
+pre {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.25;
+  margin: 0;
+  overflow-x: auto;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.profile {
+  position: relative;
+  margin-top: 4rem;
+}
+
+.profile .hairline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--red);
+  display: none;
+  pointer-events: none;
+}
+
+.profile .readout,
+.summit {
+  color: var(--red);
+}
+
+.profile .readout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 11px;
+  display: none;
+  pointer-events: none;
+}
+
+/* on wide screens the figure breaks out of the text column */
+figure {
+  --w: min(96ch, 100vw - 2.5rem);
+  width: var(--w);
+  margin: 0.5rem 0 1.75rem calc(50% - var(--w) / 2);
+}
+
+.terrain {
+  display: block;
+  width: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.terrain:active { cursor: grabbing; }
+
+.terrain-hint { display: block; margin-top: 0.4rem; }
+.terrain-source { margin-left: 0.6em; color: inherit; }
+
+.terrain + .profile {
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 100%;
+}
+
+figcaption {
+  max-width: 66ch;
+  margin-inline: auto;
+}
+
+figcaption {
+  color: var(--faint);
+  font-size: 10px;
+  margin-top: 0.5rem;
+}
+
+/* a wider gap separates the three movements of the page */
+.break { margin-top: 2.5rem; }
+
+.colophon { margin-top: 2.5rem; }
+
+/* wide enough: the caption sits beside the profile, not under it */
+@media (min-width: 740px) {
+  figure {
+    display: grid;
+    grid-template-columns: auto minmax(0, 36ch);
+    column-gap: 5ch;
+    justify-content: center;
+    align-items: end;
+  }
+
+  .terrain { grid-column: 1 / -1; }
+
+  .terrain + .profile { margin: 0; }
+
+  figcaption { margin: 0; }
+}

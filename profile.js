@@ -285,7 +285,8 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   const size = () => {
     cw = canvas.clientWidth;
     // A stable canvas prevents layout shifts while the relief unfolds.
-    ch = Math.round(Math.max(260, Math.min(460, cw * 0.64)));
+    // The DEM is about 2.1:1, so half the width still fits the unfolded map.
+    ch = Math.round(Math.max(220, Math.min(360, cw * 0.5)));
     dpr = devicePixelRatio || 1;
     canvas.width = Math.round(cw * dpr);
     canvas.height = Math.round(ch * dpr);
