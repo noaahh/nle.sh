@@ -178,13 +178,17 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   }
 
   // world: x east, y up, z south (toward the viewer), centred on the track.
-  // per point: x, y, z, unit normal, fade, altitude byte
+  // The light never moves, so each point's opacity is known up front; split
+  // arrays keep the per-frame passes on tightly packed memory.
   const W = route.length / 8, rx0 = route[2], rx1 = route[(W - 1) * 8 + 2];
   let oz = 0;
   for (let k = 1; k < route.length; k += 2) oz += route[k] / (route.length / 2);
   const ox = (rx0 + rx1) / 2, mid = (hi - lo) / cellM * EX / 2;
-  const PT = new Float32Array(count * 8), st = 1 / subdivisions;
-  let offset = 0;
+  const PT = new Float32Array(count * 3), st = 1 / subdivisions; // x, y, z
+  const fades = new Float32Array(count), opacity = new Float64Array(count), level = new Uint8Array(count);
+  const AZ = -2.45, EL = 0.8;
+  const L = [Math.cos(EL) * Math.cos(AZ), Math.sin(EL), Math.cos(EL) * Math.sin(AZ)];
+  let n = 0;
   for (let row = 0; row <= (gh - 1) * subdivisions; row++) {
     const y = row * st;
     for (let column = 0; column <= (gw - 1) * subdivisions; column++) {
@@ -193,10 +197,11 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       if (f <= 0) continue;
       const h = at(x, y);
       const nx = at(x - 0.5, y) - at(x + 0.5, y), nz = at(x, y - 0.5) - at(x, y + 0.5);
-      const n = Math.sqrt(nx * nx + 1 + nz * nz);
-      PT[offset++] = x - ox; PT[offset++] = h - mid; PT[offset++] = y - oz;
-      PT[offset++] = nx / n; PT[offset++] = 1 / n; PT[offset++] = nz / n;
-      PT[offset++] = f * f * (3 - 2 * f); PT[offset++] = Math.round(h / (2 * mid) * 255);
+      const lit = Math.max(0, nx * L[0] + L[1] + nz * L[2]) / Math.sqrt(nx * nx + 1 + nz * nz);
+      PT[n * 3] = x - ox; PT[n * 3 + 1] = h - mid; PT[n * 3 + 2] = y - oz;
+      fades[n] = f * f * (3 - 2 * f);
+      opacity[n] = (lit > 0.75 ? 0.3 : lit > 0.45 ? 0.6 : 0.9) * (0.5 + 0.5 * fades[n]);
+      level[n++] = Math.round(h / (2 * mid) * 255);
     }
   }
   const cols = []; // screen-space anchor per art column, for picking
@@ -213,13 +218,13 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   // A row's convex hull fits the figure at any rotation without scanning every dot.
   const boundsPoints = [];
   for (let start = 0; start < PT.length;) {
-    let end = start + 8;
-    while (end < PT.length && PT[end + 2] === PT[start + 2]) end += 8;
+    let end = start + 3;
+    while (end < PT.length && PT[end + 2] === PT[start + 2]) end += 3;
     const upper = [], lower = [];
     const turn = (a, b, c) => (PT[b] - PT[a]) * (PT[c + 1] - PT[a + 1])
       - (PT[b + 1] - PT[a + 1]) * (PT[c] - PT[a]);
-    for (let k = start; k < end; k += 8) {
-      if (PT[k + 6] < 0.3) continue;
+    for (let k = start; k < end; k += 3) {
+      if (fades[k / 3] < 0.3) continue;
       while (upper.length > 1 && turn(upper.at(-2), upper.at(-1), k) >= 0) upper.pop();
       while (lower.length > 1 && turn(lower.at(-2), lower.at(-1), k) <= 0) lower.pop();
       upper.push(k); lower.push(k);
@@ -258,11 +263,22 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       }
     }
   }
+  // Flat on the map a pan or zoom only moves these, so they need no projecting.
+  const flat = contours.map((segments) => {
+    const path = new Path2D();
+    for (let k = 0; k < segments.length; k += 5) {
+      path.moveTo(segments[k], segments[k + 1]);
+      path.lineTo(segments[k + 2], segments[k + 3]);
+    }
+    return path;
+  });
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let still = motion.matches;
   let ctx, img, pixels, pixelX, pixelY, dpr, cw, ch, s, cx, cy0, gx, gy, zbuf, win, red, ink;
   const colors = new Uint32Array(256);
   const alpha = new Uint8ClampedArray(4), alphaWord = new Uint32Array(alpha.buffer);
+  const tones = new Uint32Array(count); // finished pixel per point, at the unfolding of `toned`
+  let toned = -1;
 
   // altitude tints between the CSS stops, one rgb triple per altitude byte
   const hex = (v) => v.trim().match(/\w\w/g).map((c) => parseInt(c, 16));
@@ -280,6 +296,16 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     }
     red = cs.getPropertyValue('--red');
     ink = cs.getPropertyValue('--faint');
+    toned = -1;
+  };
+  const tone = (map) => {
+    const dim = (1 - 0.82 * map) * 255;
+    for (let n = 0; n < count; n++) {
+      // Byte views retain native endianness and Uint8Clamped alpha rounding.
+      alpha[3] = opacity[n] * dim;
+      tones[n] = colors[level[n]] | alphaWord[0];
+    }
+    toned = map;
   };
 
   const size = () => {
@@ -303,32 +329,38 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     pixelY = Uint32Array.from({ length: gy }, (_, r) => Math.round(r * P * dpr) * img.width);
   };
 
-  // view state. each value eases toward a target with a damped spring
+  // view state. the hand sets values directly; keys, clicks and the wheel set
+  // a target that each value eases toward with a damped spring
   const spring = (v) => ({ v, to: v, vel: 0 });
-  const step = (a, k = 0.06, damp = 0.78) => {
+  const hold = (a, v) => { a.v = a.to = v; a.vel = 0; };
+  // `frames` is the time passed in 120 Hz frames, so every display eases alike
+  const step = (a, frames, k = 0.06, damp = 0.78) => {
     if (still) { a.v = a.to; a.vel = 0; return false; }
-    a.vel = (a.vel + (a.to - a.v) * k) * damp;
-    a.v += a.vel;
+    for (; frames > 0; frames--) {
+      const f = Math.min(1, frames);
+      a.vel = (a.vel + (a.to - a.v) * k * f) * damp ** f;
+      a.v += a.vel * f;
+    }
     // Below a small fraction of a pixel, settle exactly so the loop can sleep.
     if (Math.abs(a.to - a.v) < 0.00001 && Math.abs(a.vel) < 0.00001) { a.v = a.to; a.vel = 0; }
     return a.v !== a.to || a.vel !== 0;
   };
-  const yaw = spring(0), pitch = spring(PITCH), az = spring(-2.45), el = spring(0.8), calm = spring(1);
+  const yaw = spring(0), pitch = spring(PITCH), calm = spring(1);
   const unfold = spring(0), zoom = spring(1), panX = spring(0), panY = spring(0);
   let drag = null, pinch = null;
   const pointers = new Map();
-  let visible = false, t0 = null, frame = null;
+  let visible = false, t0 = null, frame = null, last = null, sway = 0;
   const wake = () => {
     if (visible && !document.hidden && frame === null) frame = requestAnimationFrame(loop);
   };
   const sleep = () => {
     if (frame !== null) cancelAnimationFrame(frame);
-    frame = null;
+    frame = last = null;
   };
 
-  const draw = (sway, rise) => {
+  const draw = (rise) => {
     const map = Math.max(0, Math.min(1, unfold.v));
-    const Y = (sway * calm.v + Math.atan2(Math.sin(yaw.v), Math.cos(yaw.v))) * (1 - map);
+    const Y = (sway * calm.v + yaw.v) * (1 - map);
     const angle = pitch.v * (1 - map) + Math.PI / 2 * map;
     const cy = Math.cos(Y), sy = Math.sin(Y), cp = Math.cos(angle), sp = Math.sin(angle);
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
@@ -342,7 +374,6 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     cx = cw / 2 - (left + right) * s / 2 + panX.v * cw;
     cy0 = ch / 2 + (top + bottom) * s / 2 + panY.v * ch;
     rise *= 1 - map;
-    const L = [Math.cos(el.v) * Math.cos(az.v), Math.sin(el.v), Math.cos(el.v) * Math.sin(az.v)];
     let px = 0, py = 0, pz = 0;
     const proj = (X, Yw, Z) => {
       Yw *= rise;
@@ -360,28 +391,27 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     const zx = -sy * cp, zy = rise * sp, zz = cy * cp;
     // Keep the dense point pass local. The route below also needs the exact
     // projected coordinates, but terrain points only need a cell and depth.
-    for (let k = 0; k < PT.length; k += 8) {
+    for (let n = 0, k = 0; n < count; n++, k += 3) {
       const X = PT[k], Yw = PT[k + 1], Z = PT[k + 2];
       const c = Math.floor(x0 + X * xx + Z * xz) | 0;
       const r = Math.floor(y0 + X * yx + Yw * yy + Z * yz) | 0;
       if (c < 0 || r < 0 || c >= width || r >= height) continue;
       const g = (r * width + c) | 0, z = X * zx + Yw * zy + Z * zz;
-      if (z > depth[g]) { depth[g] = z; winner[g] = k; }
+      if (z > depth[g]) { depth[g] = z; winner[g] = n; }
     }
     // dots straight into a pixel buffer: each one needs its own colour
-    const iw = img.width, ds = Math.max(1, Math.round(1.5 * dpr));
-    pixels.fill(0);
-    for (let g = 0; g < zbuf.length; g++) {
-      if (zbuf[g] === -Infinity) continue;
-      const k = win[g], c = g % gx, r = (g - c) / gx, fade = PT[k + 6];
-      if (fade < BAYER[(r % 4) * 4 + (c % 4)]) continue; // ordered dither thins the fade
-      const lit = Math.max(0, PT[k + 3] * L[0] + PT[k + 4] * L[1] + PT[k + 5] * L[2]);
-      // Byte views retain native endianness and Uint8Clamped alpha rounding.
-      alpha[3] = (lit > 0.75 ? 0.3 : lit > 0.45 ? 0.6 : 0.9) * (0.5 + 0.5 * fade) * (1 - 0.82 * map) * 255;
-      const rgba = colors[PT[k + 7]] | alphaWord[0];
-      const offset = pixelY[r] + pixelX[c];
-      for (let yy = 0, row = offset; yy < ds; yy++, row += iw) {
-        for (let xx = 0; xx < ds; xx++) pixels[row + xx] = rgba;
+    if (toned !== map) tone(map);
+    const out = pixels, iw = img.width, ds = Math.max(1, Math.round(1.5 * dpr));
+    out.fill(0);
+    for (let r = 0, g = 0; r < height; r++) {
+      for (let c = 0; c < width; c++, g++) {
+        if (depth[g] === -Infinity) continue;
+        const n = winner[g];
+        if (fades[n] < BAYER[(r & 3) * 4 + (c & 3)]) continue; // ordered dither thins the fade
+        const rgba = tones[n];
+        for (let yy = 0, row = pixelY[r] + pixelX[c]; yy < ds; yy++, row += iw) {
+          for (let xx = 0; xx < ds; xx++) out[row + xx] = rgba;
+        }
       }
     }
     ctx.putImageData(img, 0, 0);
@@ -391,6 +421,14 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
         const segments = contours[group];
         ctx.globalAlpha = map * map * (group >= 4 ? 0.7 : 0.38) * ((group % 4 + 1) / 4);
         ctx.lineWidth = group >= 4 ? 0.85 : 0.55;
+        if (map === 1) {
+          ctx.save();
+          ctx.transform(s, 0, 0, s, cx, cy0);
+          ctx.lineWidth /= s;
+          ctx.stroke(flat[group]);
+          ctx.restore();
+          continue;
+        }
         ctx.beginPath();
         for (let k = 0; k < segments.length; k += 5) {
           const ax = segments[k], ay = segments[k + 1], bx = segments[k + 2], by = segments[k + 3], h = segments[k + 4];
@@ -429,6 +467,13 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   // The camera stays where it was left; lighting stays fixed to the landscape.
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const engage = () => { calm.to = 0; wake(); };
+  // Taking hold keeps the angle the idle sway had reached, so nothing but the
+  // hand moves the view from here on.
+  const grab = () => {
+    yaw.v += sway * calm.v; yaw.to += sway * calm.v;
+    hold(calm, 0); wake();
+    if (getCursor() >= 0) pick(-1);
+  };
   const hint = canvas.parentNode.querySelector('.terrain-hint');
   const updateHint = () => {
     const tap = matchMedia('(pointer: coarse)').matches ? 'tap' : 'click';
@@ -437,6 +482,11 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     canvas.setAttribute('aria-label', `${unfold.to ? 'Contour map' : 'Interactive relief'} of the walk from Schynige Platte to First. Press Enter to ${unfold.to ? 'lift the relief' : 'unfold the map'}. Arrow keys turn or move the view, shift and arrow keys move it, plus and minus zoom, and Home resets it.`);
   };
   const toggle = () => {
+    // Drop full turns while flat or upright; halfway they would show as a jump.
+    if (unfold.v === 0 || unfold.v === 1) {
+      const turns = Math.round(yaw.v / (2 * Math.PI)) * 2 * Math.PI;
+      yaw.v -= turns; yaw.to -= turns;
+    }
     unfold.to = unfold.to ? 0 : 1;
     updateHint(); engage();
   };
@@ -449,6 +499,10 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     panX.to = clamp(panX.to + x, -0.65, 0.65);
     panY.to = clamp(panY.to + y, -0.65, 0.65);
   };
+  const dragPan = (x, y) => {
+    hold(panX, clamp(panX.v + x / cw, -0.65, 0.65));
+    hold(panY, clamp(panY.v + y / ch, -0.65, 0.65));
+  };
   const local = (e) => {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
@@ -460,21 +514,20 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       const [a, b] = [...pointers.values()];
       const next = { distance: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 };
       if (pinch && pinch.distance > 0) {
-        zoom.to = clamp(zoom.to * next.distance / pinch.distance, 0.7, 2.5);
-        pan((next.x - pinch.x) / cw, (next.y - pinch.y) / ch);
+        hold(zoom, clamp(zoom.v * next.distance / pinch.distance, 0.7, 2.5));
+        dragPan(next.x - pinch.x, next.y - pinch.y);
       }
       pinch = next; drag.moved = true;
-      engage(); pick(-1); return;
+      grab(); return;
     }
     if (drag && pointers.has(e.pointerId)) {
+      // The distance only tells a drag from a click; the view follows at once.
       drag.moved ||= Math.hypot(x - drag.startX, y - drag.startY) > 4;
-      if (drag.moved) {
-        if (e.shiftKey || unfold.to === 1) pan((x - drag.x) / cw, (y - drag.y) / ch);
-        else {
-          yaw.to += (x - drag.x) * 0.009;
-          pitch.to = clamp(pitch.to + (y - drag.y) * 0.007, 0.15, Math.PI / 2);
-        }
-        engage(); pick(-1);
+      grab();
+      if (e.shiftKey || unfold.to === 1) dragPan(x - drag.x, y - drag.y);
+      else {
+        hold(yaw, yaw.v + (x - drag.x) * 0.009);
+        hold(pitch, clamp(pitch.v + (y - drag.y) * 0.007, 0.15, Math.PI / 2));
       }
       drag.x = x; drag.y = y;
       return;
@@ -535,7 +588,10 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   canvas.addEventListener('wheel', (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
-    zoom.to = clamp(zoom.to * Math.exp(-e.deltaY * 0.005), 0.7, 2.5);
+    // A trackpad pinch sends small deltas and is followed directly; a mouse
+    // wheel sends whole notches, which still ease.
+    if (Math.abs(e.deltaY) < 30) hold(zoom, clamp(zoom.v * Math.exp(-e.deltaY * 0.005), 0.7, 2.5));
+    else zoom.to = clamp(zoom.to * Math.exp(-e.deltaY * 0.005), 0.7, 2.5);
     engage();
   }, { passive: false });
 
@@ -554,18 +610,21 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   const loop = (t) => {
     frame = null;
     if (!visible || document.hidden) return;
-    let moving = step(yaw);
-    moving = step(pitch) || moving;
-    moving = step(az) || moving;
-    moving = step(el) || moving;
-    moving = step(calm, 0.02, 0.9) || moving;
-    moving = step(unfold, 0.018, 0.82) || moving;
-    moving = step(zoom) || moving;
-    moving = step(panX) || moving;
-    moving = step(panY) || moving;
+    // One frame after waking, and never a leap after a stall.
+    const frames = last === null ? 1 : Math.min(8, (t - last) * 0.12);
+    last = t;
+    let moving = step(yaw, frames);
+    moving = step(pitch, frames) || moving;
+    moving = step(calm, frames, 0.02, 0.9) || moving;
+    moving = step(unfold, frames, 0.018, 0.82) || moving;
+    moving = step(zoom, frames) || moving;
+    moving = step(panX, frames) || moving;
+    moving = step(panY, frames) || moving;
     const p = still ? 1 : Math.min(1, (t - t0) / RISE);
-    draw(still ? 0 : SWAY * Math.sin((t - t0) / 18000 * 2 * Math.PI), 1 - (1 - p) ** 3);
+    sway = still ? 0 : SWAY * Math.sin((t - t0) / 18000 * 2 * Math.PI);
+    draw(1 - (1 - p) ** 3);
     if (moving || (!still && (p < 1 || calm.v !== 0))) wake();
+    else last = null;
   };
   return wake;
 }
