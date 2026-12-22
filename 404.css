@@ -1,0 +1,23 @@
+/* the 404 page: a first-person view filling the window behind the text */
+html:has(.view:not([hidden])) { overflow: hidden; }
+header, main { position: relative; z-index: 1; pointer-events: none; }
+header, main, .below { text-shadow: 0 0 2px var(--paper), 0 0 2px var(--paper), 0 0 4px var(--paper), 0 0 6px var(--paper); } /* readable in front of a hill */
+header a, main a { pointer-events: auto; }
+.view { position: fixed; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.view[hidden] { display: none; }
+.view > canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; cursor: grab; touch-action: none; }
+.aim { display: none; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -2px; background: var(--ink); outline: 1px solid var(--paper); pointer-events: none; }
+.inside .aim { display: block; }
+.below { position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box; max-width: calc(66ch + 2.5rem); margin: 0 auto; padding: 0 1.25rem max(1.25rem, env(safe-area-inset-bottom)); pointer-events: none; }
+.below :is(a, button) { pointer-events: auto; }
+.below p { margin: 0.25rem 0 0; }
+.spotted { min-height: 1.6em; }
+.below .credit { color: var(--faint); }
+.sound { padding: 0; border: 0; background: none; font: inherit; color: var(--red); text-shadow: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* the walk as a small elevation profile: click to go there */
+.relief { position: relative; pointer-events: auto; cursor: pointer; touch-action: none; margin-bottom: 0.5rem; }
+.relief canvas { display: block; width: 100%; height: 52px; image-rendering: pixelated; }
+.relief .you { position: absolute; left: -3px; top: -4px; width: 7px; height: 7px; background: var(--ink); outline: 2px solid var(--paper); border-radius: 50%; pointer-events: none; }
+.relief .place { position: absolute; bottom: 100%; white-space: nowrap; transform: translateX(-50%); pointer-events: none; }
+.relief:focus-visible { outline: 1px solid var(--red); outline-offset: 4px; }
+@media (min-width: 1120px) { .relief { position: fixed; right: 1.5rem; bottom: 1.5rem; width: min(300px, calc(50vw - 38ch)); margin: 0; } .relief canvas { height: 72px; } }

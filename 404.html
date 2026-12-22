@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>404 · Noah Leuenberger</title>
+  <meta name="robots" content="noindex" />
+  <meta name="color-scheme" content="light dark" />
+
+  <!-- served for any wrong address, so every path here starts at the root -->
+  <link rel="icon" href="/favicon.ico" sizes="32x32" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/404.css" />
+</head>
+<body>
+
+  <header>
+    <h1><a href="/">Noah Leuenberger</a></h1>
+    <nav>
+      <a href="https://github.com/noaahh" target="_blank" rel="noopener">github</a>
+      <a href="https://www.strava.com/athletes/35095830" target="_blank" rel="noopener">strava</a>
+      <a href="/cv/">cv</a>
+    </nav>
+  </header>
+
+  <main>
+    <p>
+      404, this page isn't here. <span class="maybe" hidden>It might be on
+      one of these planes.</span> The short way back is
+      <a href="/">the homepage</a>.
+    </p>
+  </main>
+
+  <div class="view" hidden>
+    <canvas role="img" aria-label="A mountain shelter at dawn in first person, with a small fire, a storm moving off and planes overhead."></canvas>
+    <i class="aim" aria-hidden="true"></i>
+    <div class="below">
+      <div class="relief" role="slider" tabindex="0" aria-label="The walk from Schynige Platte to First. Pick a place to go there." aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <canvas></canvas><i class="you"></i><span class="place"></span>
+      </div>
+      <p class="spotted" role="status">Click to look around, WASD or arrow keys to walk, shift to run. Click a plane to see where it's going.</p>
+      <p class="credit">
+        <button class="sound" type="button" aria-pressed="false">sound off</button>. Terrain
+        <a href="https://www.swisstopo.admin.ch/en/height-model-swissalti3d">©swisstopo</a>, big peaks
+        <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>, planes made up. The real ones are in
+        <a href="https://github.com/noaahh/contrail" target="_blank" rel="noopener">contrail</a>.
+      </p>
+    </div>
+  </div>
+
+  <script src="/profile.js" defer></script>
+  <script src="/404.js" defer></script>
+
+</body>
+</html>
