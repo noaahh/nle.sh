@@ -20,19 +20,47 @@ function altitudeTint(cs) {
   };
 }
 
+// the sun over the walk, as a direction in the terrain's world (x east, z
+// south) and its elevation in radians. Good to a fraction of a degree.
+function sunAt(ms) {
+  const rad = Math.PI / 180, lat = 46.66 * rad, lon = 7.98 * rad, tilt = 23.4397 * rad;
+  const d = ms / 864e5 - 10957.5, M = (357.5291 + 0.98560028 * d) * rad;
+  const l = M + (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 102.9372 + 180) * rad;
+  const dec = Math.asin(Math.sin(l) * Math.sin(tilt));
+  const hour = (280.16 + 360.9856235 * d) * rad + lon - Math.atan2(Math.sin(l) * Math.cos(tilt), Math.cos(l));
+  const az = Math.atan2(Math.sin(hour), Math.cos(hour) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat));
+  const el = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(hour));
+  return { x: -Math.sin(az), z: Math.cos(az), el };
+}
+
+// the shelter from the thunderstorm, one CSS pixel per character, standing on
+// x, y. After sunset somebody has left the light on.
+const HUT = ['....#....', '..#####..', '.#######.', '#########', '.##ooo##.', '.##ooo##.', '.##ooo##.'];
+function hut(ctx, x, y, cs) {
+  x = Math.round(x) - 4; y = Math.round(y) - HUT.length;
+  const each = (paint) => HUT.forEach((line, r) => [...line].forEach((ch, c) => { if (ch !== '.') paint(x + c, y + r, ch); }));
+  ctx.fillStyle = cs.getPropertyValue('--paper');
+  each((px, py) => ctx.fillRect(px - 1, py - 1, 3, 3));
+  const lamp = sunAt(Date.now()).el < -0.02 ? cs.getPropertyValue('--lamp') : cs.getPropertyValue('--paper');
+  each((px, py, ch) => { ctx.fillStyle = ch === 'o' ? lamp : cs.getPropertyValue('--ink'); ctx.fillRect(px, py, 1, 1); });
+}
+
 // each .profile carries its data as attributes: altitude and heart rate
 // per art column, total distance in km. tools/profile.py generates them.
+// data-shelter is a place beside the track: its position across and down the
+// terrain as fractions, and the art column where the track passes it.
 document.querySelectorAll('.profile').forEach((wrap) => {
   const prof = JSON.parse(wrap.dataset.prof);
   const bpm = wrap.dataset.bpm ? JSON.parse(wrap.dataset.bpm) : null;
   const KM = parseFloat(wrap.dataset.km);
+  const shelter = wrap.dataset.shelter ? wrap.dataset.shelter.split(',').map(Number) : null;
   const W = prof.length;
   const pre = wrap.querySelector('pre');
   const hair = wrap.querySelector('.hairline');
   const out = wrap.querySelector('.readout');
   let charW = 0;
   let replay = null;
-  let cursor = -1; // art column the hairline is on, mirrored onto the terrain
+  let cursor = -1; // place on the track in (fractional) art columns, mirrored onto the terrain
   let invalidate = () => {};
 
   const measure = () => {
@@ -44,13 +72,16 @@ document.querySelectorAll('.profile').forEach((wrap) => {
     s.remove();
   };
 
-  const show = (col) => {
-    hair.style.left = ((col + 0.5) * charW - pre.scrollLeft) + 'px';
+  const show = (at) => {
+    at = Math.max(0, Math.min(W - 1, at));
+    const col = Math.round(at);
+    hair.style.left = ((at + 0.5) * charW - pre.scrollLeft) + 'px';
     hair.style.display = 'block';
-    out.textContent = ((col + 0.5) / W * KM).toFixed(1) + ' km · ' + prof[col] + ' m'
-      + (bpm ? ' · ' + bpm[col] + ' bpm' : '');
+    out.textContent = ((at + 0.5) / W * KM).toFixed(1) + ' km · '
+      + (shelter && Math.abs(at - shelter[2]) < 0.8 ? 'the storm shelter'
+        : prof[col] + ' m' + (bpm ? ' · ' + bpm[col] + ' bpm' : ''));
     out.style.display = 'block';
-    cursor = col;
+    cursor = at;
     invalidate();
   };
 
@@ -81,7 +112,7 @@ document.querySelectorAll('.profile').forEach((wrap) => {
       const p = Math.min(1, (t - t0) / D);
       const x = p * artW;
       pre.style.clipPath = 'inset(0 ' + Math.max(0, pre.clientWidth - x) + 'px 0 0)';
-      show(Math.min(W - 1, Math.floor(x / charW)));
+      show(x / charW - 0.5);
       if (p < 1) replay = requestAnimationFrame(tick);
       else endReplay();
     };
@@ -92,7 +123,7 @@ document.querySelectorAll('.profile').forEach((wrap) => {
     if (replay) endReplay();
     if (!charW) measure();
     const left = pre.getBoundingClientRect().left - pre.scrollLeft;
-    show(Math.max(0, Math.min(W - 1, Math.floor((e.clientX - left) / charW))));
+    show((e.clientX - left) / charW - 0.5);
   };
 
   pre.addEventListener('pointermove', move);
@@ -100,7 +131,7 @@ document.querySelectorAll('.profile').forEach((wrap) => {
   pre.addEventListener('pointerleave', () => { if (!replay) hide(); });
   pre.addEventListener('scroll', () => { if (cursor >= 0) show(cursor); });
   addEventListener('resize', () => { charW = 0; });
-  stipple(pre, prof, bpm);
+  stipple(pre, prof, bpm, shelter);
   const canvas = wrap.parentNode.querySelector('.terrain');
   const colX = (c) => { if (!charW) measure(); return (c + 0.5) * charW; };
   // pointing at the map drives the profile the same way pointing at the profile does
@@ -137,7 +168,7 @@ document.querySelectorAll('.profile').forEach((wrap) => {
         console.warn('Using embedded terrain:', error.message);
       }
     }
-    invalidate = terrain(canvas, dem, route, pre, colX, () => cursor, pick, startReplay);
+    invalidate = terrain(canvas, dem, route, pre, colX, () => cursor, pick, startReplay, shelter);
     canvas.dataset.ready = 'true';
   };
   init();
@@ -146,7 +177,7 @@ document.querySelectorAll('.profile').forEach((wrap) => {
 // the ASCII curve redrawn in the terrain's dots: a cut through the mountain
 // with the track (red) as its edge. Dots are denser where the heart beat
 // faster. The text keeps the axis and the size, and stays whole without JS.
-function stipple(pre, prof, bpm) {
+function stipple(pre, prof, bpm, shelter) {
   const W = prof.length, lines = pre.innerHTML.split('\n');
   const axis = lines.findIndex((line) => line.startsWith("'"));
   const summit = pre.querySelector('.summit');
@@ -157,6 +188,8 @@ function stipple(pre, prof, bpm) {
   pre.innerHTML = lines.join('\n');
   const canvas = document.createElement('canvas');
   pre.append(canvas);
+  const mark = document.createElement('canvas'); // the shelter, standing on the curve
+  if (shelter) pre.append(mark);
 
   const lo = Math.min(...prof), hi = Math.max(...prof);
   const slow = bpm ? Math.min(...bpm) : 0, fast = bpm ? Math.max(...bpm) : 1;
@@ -201,9 +234,18 @@ function stipple(pre, prof, bpm) {
     ctx.lineWidth = 1.5 * dpr;
     ctx.lineJoin = 'round';
     ctx.stroke();
+    if (shelter) {
+      const x = (shelter[2] + 0.5) / W, y = lineH * 1.25 + row(curve(prof, x)) * dot / dpr;
+      mark.width = 11 * dpr; mark.height = 9 * dpr;
+      mark.style.cssText = `position:absolute;left:${Math.round(x * cw) - 5}px;top:${Math.round(y) - 9}px;width:11px;height:9px`;
+      const m = mark.getContext('2d');
+      m.scale(dpr, dpr);
+      hut(m, 5, 8, cs);
+    }
   };
   draw();
   addEventListener('resize', draw);
+  if (shelter) setInterval(draw, 3e5); // the lamp follows the sun
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
 }
 
@@ -216,7 +258,7 @@ function stipple(pre, prof, bpm) {
 // first); an optional seventh field 'u16' selects little-endian 16-bit heights.
 // data-route is gx,gy pairs, four per art column.
 // tools/profile.py --terrain generates both.
-function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
+function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal, shelter) {
   const [gw, gh, lo, hi, cellM] = dem.slice(0, 5).map(Number);
   const raw = atob(dem[5]);
   const fine = dem[6] === 'u16';
@@ -265,16 +307,15 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   }
 
   // world: x east, y up, z south (toward the viewer), centred on the track.
-  // The light never moves, so each point's density is known up front; split
-  // arrays keep the per-frame passes on tightly packed memory.
+  // Slopes and fades are known up front, and the light only changes every few
+  // minutes; split arrays keep the per-frame passes on tightly packed memory.
   const W = route.length / 8, rx0 = route[2], rx1 = route[(W - 1) * 8 + 2];
   let oz = 0;
   for (let k = 1; k < route.length; k += 2) oz += route[k] / (route.length / 2);
   const ox = (rx0 + rx1) / 2, mid = (hi - lo) / cellM * EX / 2;
   const PT = new Float32Array(count * 3), st = 1 / subdivisions; // x, y, z
   const fades = new Float32Array(count), density = new Float32Array(count), level = new Uint8Array(count);
-  const AZ = -2.45, EL = 0.8;
-  const L = [Math.cos(EL) * Math.cos(AZ), Math.sin(EL), Math.cos(EL) * Math.sin(AZ)];
+  const slopeX = new Float32Array(count), slopeZ = new Float32Array(count);
   let n = 0;
   for (let row = 0; row <= (gh - 1) * subdivisions; row++) {
     const y = row * st;
@@ -284,16 +325,45 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       if (f <= 0) continue;
       const h = at(x, y);
       const nx = at(x - 0.5, y) - at(x + 0.5, y), nz = at(x, y - 0.5) - at(x, y + 0.5);
-      const lit = Math.max(0, nx * L[0] + L[1] + nz * L[2]) / Math.sqrt(nx * nx + 1 + nz * nz);
       PT[n * 3] = x - ox; PT[n * 3 + 1] = h - mid; PT[n * 3 + 2] = y - oz;
       fades[n] = f * f * (3 - 2 * f);
-      // Share of dots set: dense in shadow, sparse in full light. On black the
-      // same dots glow, which reads as light from the opposite side.
-      density[n] = fades[n] * (1 - 0.88 * Math.max(0, Math.min(1, (lit - 0.3) / 0.62)));
+      slopeX[n] = nx; slopeZ[n] = nz;
       level[n++] = Math.round(h / (2 * mid) * 255);
     }
   }
-  const cols = []; // screen-space anchor per art column, for picking
+  // The real sun, now, over the real place. Low light casts long shadows, and
+  // after dusk only a faint moon from the north-west keeps the shapes readable.
+  const cast = new Float32Array(gw * gh);
+  const light = () => {
+    const sun = sunAt(Date.now()), dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    const up = Math.max(0, Math.min(1, (sun.el + 0.1) / 0.17)), day = up * up * (3 - 2 * up);
+    const el = Math.max(0.12, sun.el), tan = Math.tan(el) * EX, reach = Math.min(gw, (hi - lo) / cellM * EX / tan);
+    cast.fill(0);
+    for (let g = 0; day > 0 && g < cast.length; g++) {
+      if (dist[g] >= R1) continue;
+      const i = g % gw, j = (g - i) / gw;
+      for (let d = 1.5, over = 0; d < reach && over < 1; d += 1 + d * 0.02) {
+        const x = Math.round(i + sun.x * d), y = Math.round(j + sun.z * d);
+        if (x < 0 || y < 0 || x >= gw || y >= gh) break;
+        over = (H[y * gw + x] - H[g] - tan * d) / (0.2 + 0.03 * d);
+        if (over > cast[g]) cast[g] = Math.min(1, over);
+      }
+    }
+    const beam = [Math.cos(el) * sun.x, Math.sin(el), Math.cos(el) * sun.z], moon = [-0.536, 0.717, -0.444];
+    const level0 = 0.35 + 0.25 * Math.min(1, el / 0.8); // how bright level ground is
+    for (let k = 0; k < count; k++) {
+      const nx = slopeX[k], nz = slopeZ[k], len = Math.sqrt(nx * nx + 1 + nz * nz);
+      const g = Math.round(PT[k * 3 + 2] + oz) * gw + Math.round(PT[k * 3] + ox);
+      const sunny = Math.max(0, Math.min(1, level0 + ((nx * beam[0] + beam[1] + nz * beam[2]) / len - beam[1]) * 1.6)) * (1 - 0.8 * cast[g]);
+      const sky = Math.max(0, Math.min(1, ((nx * moon[0] + moon[1] + nz * moon[2]) / len - 0.3) * 1.6));
+      // some sky light by day too, or a sun behind the viewer flattens everything
+      const lit = 0.4 * sky * (1 - day) + (0.6 * sunny + 0.4 * sky * (0.35 + 0.65 * sunny)) * day;
+      // Share of dots set: ink gathers in the shadows, but on black the dots
+      // are the light.
+      density[k] = fades[k] * (dark ? 0.1 + 0.85 * lit : 1 - 0.9 * lit);
+    }
+  };
+  const step0 = 16, first = 8; // track points per art column, and column 0's
   const trk = [];
   for (let k = 0; k + 3 < route.length; k += 2) {
     for (let f = 0; f < 1; f += 0.25) {
@@ -301,6 +371,10 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       trk.push(x - ox, at(x, y) - mid + 0.3, y - oz);
     }
   }
+
+  const seen = new Float32Array(trk.length / 3 * 2); // the track on screen, for picking
+  const place = shelter && [shelter[0] * (gw - 1) - ox, at(shelter[0] * (gw - 1), shelter[1] * (gh - 1)) - mid, shelter[1] * (gh - 1) - oz];
+  const door = [NaN, NaN];
 
   const PITCH = 0.75, SWAY = 0.3, RISE = 2800;
   // A row's convex hull fits the figure at any rotation without scanning every dot.
@@ -362,7 +436,7 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   });
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let still = motion.matches;
-  let ctx, img, pixels, dpr, dot, P, cw, ch, s, cx, cy0, gx, gy, zbuf, win, red, ink;
+  let ctx, img, pixels, dpr, dot, P, cw, ch, s, cx, cy0, gx, gy, zbuf, win, red, ink, paper, style;
   const colors = new Uint32Array(256);
   const bytes = new Uint8Array(colors.buffer);
 
@@ -374,6 +448,9 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     }
     red = cs.getPropertyValue('--red');
     ink = cs.getPropertyValue('--faint');
+    paper = cs.getPropertyValue('--paper');
+    style = cs;
+    light();
   };
 
   const size = () => {
@@ -518,17 +595,26 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     ctx.fillStyle = red;
     for (let k = 0; k < trk.length; k += 3) {
       if (proj(trk[k], trk[k + 1], trk[k + 2]) >= 0) ctx.fillRect(px - 0.75, py - 0.75, 1.5, 1.5);
-      if (k / 3 % 16 === 8) cols[(k / 3 - 8) / 16] = [px, py]; // route point 4c + 2
+      seen[k / 3 * 2] = px; seen[k / 3 * 2 + 1] = py;
     }
     const col = getCursor();
-    if (col >= 0 && cols[col]) {
-      const [mx, my] = cols[col];
-      ctx.fillRect(mx - 2.5, my - 2.5, 5, 5);
+    if (place && map > 0) { // only on the map; the relief stays bare
+      proj(...place);
+      door[0] = px; door[1] = py - 7; // stands just above its spot, clear of the walker
+      ctx.globalAlpha = map;
+      hut(ctx, px, door[1], style);
+      ctx.globalAlpha = 1;
+    }
+    if (col >= 0) {
+      const i = Math.min(seen.length / 2 - 2, col * step0 + first), k = Math.floor(i), f = i - k;
+      const mx = seen[k * 2] + (seen[k * 2 + 2] - seen[k * 2]) * f, my = seen[k * 2 + 1] + (seen[k * 2 + 3] - seen[k * 2 + 1]) * f;
+      const disc = (r, fill) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(mx, my, r, 0, 7); ctx.fill(); };
+      disc(5.5, paper); disc(4, red);
       // connector down to the profile's hairline
       const hx = pre.getBoundingClientRect().left - canvas.getBoundingClientRect().left + colX(col) - pre.scrollLeft;
       ctx.globalAlpha = 0.4;
       ctx.beginPath();
-      ctx.moveTo(mx, my + 4);
+      ctx.moveTo(mx, my + 5.5);
       ctx.lineTo(hx, ch);
       ctx.strokeStyle = red;
       ctx.lineWidth = 1;
@@ -607,10 +693,11 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       return;
     }
     let best = -1, bd = 24 * 24;
-    cols.forEach(([px, py], c) => {
-      const dd = (px - x) ** 2 + (py - y) ** 2;
-      if (dd < bd) { bd = dd; best = c; }
-    });
+    for (let k = 0; k < seen.length; k += 2) {
+      const dd = (seen[k] - x) ** 2 + (seen[k + 1] - y) ** 2;
+      if (dd < bd) { bd = dd; best = Math.max(0, (k / 2 - first) / step0); }
+    }
+    if (place && unfold.v > 0.5 && Math.hypot(door[0] - x, door[1] - 4 - y) < 9) best = shelter[2];
     pick(best);
   });
   canvas.addEventListener('pointerdown', (e) => {
@@ -674,6 +761,7 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   tints();
   addEventListener('resize', () => { size(); wake(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { tints(); wake(); });
+  setInterval(() => { light(); wake(); }, 3e5);
   motion.addEventListener('change', () => { still = motion.matches; wake(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) sleep(); else wake(); });
   new IntersectionObserver(([e]) => {
