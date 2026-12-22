@@ -13,6 +13,7 @@
 
   const TAU = 2 * Math.PI, TALL = 1.2, SHELTER = [313.15, 89.66]; // heights are drawn a little taller than they are
   const DAWN = Date.UTC(2026, 7, 2, 3, 56), MORNING = 100 * 60, HURRY = 20; // an August day, twenty times as fast
+  const DUSK = Date.UTC(2026, 7, 1, 19, 32), EVENING = 75 * 60; // the evening before, if you sleep in the tent: 21:32, blue, one light on
   const FLIGHTS = [
     ['A319', 'Madrid', 'Lunch there is at three.'],
     ['A320', 'Lisbon', 'Window seats on the left get the Alps.'],
@@ -66,7 +67,7 @@
   /* ---------- shaders ---------- */
   const COMMON = `#version 300 es
   precision highp float; precision highp int; precision highp sampler2D;
-  uniform mat4 camera; uniform vec3 eye; uniform float time, dark, day; uniform vec3 sun; uniform vec4 fire, camp;
+  uniform mat4 camera; uniform vec3 eye; uniform float time, dark, day, dusk; uniform vec3 sun; uniform vec4 fire, camp;
   uniform sampler2D heights, ground, peaks, peakGround; uniform vec4 trail[24];
   uniform vec3 forest, meadow, rock, summit, ink, faint, red, lamp, lake;
   const vec2 HOME = vec2(${SHELTER}); const float CELL = ${cell.toFixed(4)}; const ivec2 SIZE = ivec2(${gw}, ${gh});
@@ -94,6 +95,7 @@
     float many = dark > .5 ? .05 + .95 * light : 1. - .92 * light;
     vec2 rim = min(at.xz - WIDE.xy, WIDE.xy + vec2(SPAN - 1) * WIDE.z - at.xz);
     many *= smoothstep(0., 3500., min(rim.x, rim.y)) * (1. - .5 * smoothstep(300., 18000., far));
+    colour = mix(colour, vec3(.5, .52, .86), dusk * (.12 + .4 * smoothstep(300., 7000., far)));
     glow = clamp(glow, 0., 1.) * (.45 + .55 * clamp(light * 1.6, 0., 1.));
     return vec4(mix(colour, lamp, clamp(glow * 1.7, 0., 1.)), clamp(max(many, glow * .9), 0., 1.));
   }`;
@@ -157,7 +159,7 @@
   void main() {
     vec3 n = normalize(cross(dFdx(at), dFdy(at))); if (dot(n, eye - at) < 0.) n = -n;
     float sky = clamp(dot(n, vec3(-.45, .75, -.4)), 0., 1.), light = mix(.12 + .34 * sky, .2 + .3 * sky + .5 * max(0., dot(n, sun)) * groundAt(at.xz).x * 2., day);
-    light += (step(.86, fract(at.y * 3.2)) * -.16 + (noise(at.xz * 5. + at.y * 7.) - .5) * .12) * step(abs(n.y), .5);
+    light += ((tint.a > 0. ? 0. : step(.86, fract(at.y * 3.2))) * -.16 + (noise(at.xz * 5. + at.y * 7.) - .5) * .12) * step(abs(n.y), .5);
     dots = shade(at, tint.rgb, light);
     if (tint.a < 0.) dots = vec4(tint.rgb, 1.); // print, not lit
     else if (tint.a > .01) dots = vec4(mix(tint.rgb, lamp, tint.a * tint.a), tint.a * (1. - .3 * day) * (.96 + .04 * sin(time * 1.3)));
@@ -171,14 +173,20 @@
     float el = asin(d.y), az = atan(d.x, -d.z), off = acos(clamp(dot(normalize(d.xz), normalize(sun.xz)), -1., 1.)), low = asin(sun.y);
     float dawn = smoothstep(-.17, -.03, low) * (1. - .75 * smoothstep(.12, .4, low));
     float glow = dawn * exp(-pow(max(el, 0.) / .2, 2.)) * (.25 + .75 * exp(-pow(off / .95, 2.)));
-    vec3 blue = mix(lake, vec3(.545, .494, .784), .3 + .3 * dawn), warm = mix(lamp, red, smoothstep(.02, .17, el));
-    float many = (dark > .5 ? .16 : .1) + (dark > .5 ? .05 : .04) * smoothstep(.0, 1., el) + .06 * day;
+    vec3 blue = mix(mix(lake, vec3(.545, .494, .784), .3 + .3 * dawn), vec3(.27, .4, .86), dusk * .85), warm = mix(lamp, red, smoothstep(.02, .17, el));
+    float many = (dark > .5 ? .16 : .1) + (dark > .5 ? .05 : .04) * smoothstep(.0, 1., el) + .06 * day + dusk * mix(.1, .3, smoothstep(-.24, -.08, low)) * (1. - .45 * smoothstep(.1, 1.1, el));
     dots = vec4(mix(blue, warm, clamp(glow * 2.6, 0., 1.)), many + glow * (dark > .5 ? .55 : .42));
     float disc = acos(clamp(dot(d, sun), -1., 1.)); dots = mix(dots, vec4(lamp, .95), smoothstep(.026, .022, disc)); dots.a += .3 * exp(-pow(disc / .09, 2.)) * smoothstep(-.03, .02, low);
     vec2 cellAt = vec2(az * cos(el), el) * 150., id = floor(cellAt); // stars
     if (hash(id) > .985 && length(fract(cellAt) - .5) < .17 && el > .0) dots = mix(dots, vec4(ink, (dark > .5 ? 1. : .5) * (.55 + .45 * sin(time * .7 + hash(id + 3.) * 40.))), 1. - smoothstep(-.09, .02, low));
+    if (dusk > .5 && el > 0. && el < .34) { // what is left of the storm: a few clouds caught on the peaks
+      vec2 q = vec2(az + time * .0006, el * 1.7); q = mat2(.88, .47, -.47, .88) * (q + .035 * vec2(noise(q * 24.), noise(q * 24. + 9.)));
+      float mass = noise(vec2(az * 5. + time * .004, 2.)) * .45 + noise(q * 15.) * .28 + noise(q * 37.) * .17 + noise(q * 83.) * .1;
+      float body = smoothstep(.5, .66, mass + .12 - abs(el - .15) * 2.6) * smoothstep(1.4, 1.9, az) * smoothstep(3.6, 3.1, az);
+      dots = mix(dots, vec4(mix(vec3(.62, .6, .9), vec3(.97, .86, .93), smoothstep(.1, .2, el + mass * .06)), (dark > .5 ? .5 + .45 * mass : .16) * mix(.6, 1., smoothstep(-.24, -.08, low))), body * .9);
+    }
     // the storm, on its way out in the north east
-    float u = az - .42 + time * .0004, edge = 1. - smoothstep(.3, .62, abs(u));
+    float u = az - .42 + time * .0004, edge = (1. - smoothstep(.3, .62, abs(u))) * (1. - dusk);
     if (edge > 0.) {
       float puff = noise(vec2(u * 9., el * 13.) + 4.) * .55 + noise(vec2(u * 21. + time * .01, el * 30.)) * .3 + noise(vec2(u * 50., el * 70.)) * .15;
       float body = smoothstep(.34, .62, puff * edge + .3 * edge - abs(el - .3) * 1.5), veil = edge * edge * smoothstep(.0, .1, el) * smoothstep(.3, .2, el) * (.6 + .4 * sin(u * 90. + el * 26. + time * .25));
@@ -203,14 +211,14 @@
     float high = at.y / ${TALL.toFixed(2)} + ${lo.toFixed(1)}, rough = noise(at.xz * .006) * .6 + noise(at.xz * .02) * .4, far = distance(at, eye);
     vec3 colour = mix(mix(forest, meadow, smoothstep(1300., 2100., high)), mix(rock, summit, .35), max(smoothstep(2150., 2550., high), 1. - smoothstep(.6, .8, flat_)));
     float snow = smoothstep(2750., 3150., high + (rough - .5) * 700.) * smoothstep(.46, .66, flat_ + (rough - .5) * .25);
-    dots = shade(at, mix(colour, vec3(.9, .93, 1.), snow), g.x * (.8 + .4 * rough) + snow * (.3 + .2 * day));
+    dots = shade(at, mix(colour, vec3(.9, .93, 1.), snow), g.x * (.8 + .4 * rough) + snow * (.3 + .2 * day + .2 * dusk));
     float fog = 1. - smoothstep(1250., 1700., high + 300. * (noise(at.xz * .0011 + time * .004) - .5));
     dots = mix(dots, vec4(mix(lake, summit, .55 + .3 * day), dark > .5 ? .26 + .3 * day : .12), fog * smoothstep(900., 2600., far));
   }`;
   // still water: the sky and the mountains upside down
   const WATER_V = COMMON + `layout(location = 0) in vec3 p; out vec3 at; void main() { at = p; gl_Position = camera * vec4(at, 1.); }`;
   const WATER_F = COMMON + SKY + SHADE + `
-  in vec3 at;
+  in vec3 at; uniform vec4 rings[12];
   void main() {
     float far = distance(at, eye), calm = 1. / (1. + far * .004); vec2 p = at.xz;
     vec2 ripple = vec2(noise(p * vec2(.9, 2.3) + time * .35) + noise(p * 3.1 - time * .5) * .4 - .7, noise(p * vec2(2.1, .8) - time * .3) + noise(p * 2.7 + time * .4) * .4 - .7) * .05 * calm;
@@ -228,6 +236,11 @@
     float graze = pow(1. - max(0., -look.y), 3.);
     dots = mix(vec4(lake * .75, dark > .5 ? .14 : .62), seen, .3 + .65 * graze);
     float glow = camp.w * 2. / (1. + pow(distance(at, camp.xyz) / 14., 2.)); dots.a = clamp(dots.a + (noise(p * vec2(.5, 6.) + time * .2) - .5) * .1, 0., 1.); dots = mix(dots, vec4(lamp, .8), clamp(glow * .25, 0., .6));
+    for (int i = 0; i < 12; i++) { // where a stone touched
+      float age = time - rings[i].z; if (rings[i].w <= 0. || age < 0. || age > 6.) continue;
+      float d = distance(p, rings[i].xy), wide = .09 + age * .05, wave = exp(-pow((d - age * .9) / wide, 2.)) + .6 * exp(-pow((d - age * .5) / wide, 2.));
+      dots = mix(dots, dark > .5 ? vec4(summit, .95) : vec4(lake * .55, .95), clamp(wave * rings[i].w * (1. - age / 6.), 0., 1.));
+    }
   }`;
   // everything that always faces you: 0 flames, 1 smoke, 2 plane, 3 trail, 4 the page, 5 the thread above it, 6 a light far away
   const CARD_V = COMMON + `uniform vec3 place, wide, tall; out vec2 uv; void main() { uv = vec2(gl_VertexID & 1, gl_VertexID >> 1); gl_Position = camera * vec4(place + wide * (uv.x - .5) + tall * uv.y, 1.); }`;
@@ -305,8 +318,8 @@
   texture(4, gl.R32F, ww, wh, gl.RED, gl.FLOAT, WIDE, gl.NEAREST);
 
   /* ---------- light, by the same rules as the homepage, a few rows at a time ---------- */
-  let sun, day, clock = 0, row = 0;
-  const position = () => { sun = sunAt(DAWN + Math.min(MORNING, calm.matches ? 50 * 60 : clock * HURRY) * 1000); const t = Math.max(0, Math.min(1, (sun.el + 0.1) / 0.17)); day = t * t * (3 - 2 * t); };
+  let sun, day, clock = 0, row = 0, evening = false, since = 0;
+  const position = () => { const gone = (clock - since) * HURRY; sun = sunAt(evening ? DUSK + (calm.matches ? 0 : Math.min(EVENING, gone)) * 1000 : DAWN + (calm.matches ? 50 * 60 : Math.min(MORNING, gone)) * 1000); const t = Math.max(0, Math.min(1, (sun.el + 0.1) / 0.17)); day = t * t * (3 - 2 * t); };
   const maps = [{ H, w: gw, h: gh, cell, unit: 1 }, { H: WIDE, w: ww, h: wh, cell: wcell, unit: 5 }].map((m) => ({ ...m, lit: new Uint8Array(m.w * m.h * 4) }));
   const steepest = Math.max(hi, whi) - lo;
   const lightRow = ({ H: h, w, h: tall, cell: size, lit }, j) => {
@@ -330,6 +343,9 @@
   position(); light(gh + wh);
   for (const m of maps) texture(m.unit, gl.RGBA8, m.w, m.h, gl.RGBA, gl.UNSIGNED_BYTE, m.lit, gl.LINEAR);
 
+  const relight = () => { for (const m of maps) { gl.activeTexture(gl.TEXTURE0 + m.unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, m.w, m.h, gl.RGBA, gl.UNSIGNED_BYTE, m.lit); } row = 0; position(); };
+  const sleep = () => { evening = !evening; since = clock; row = 0; position(); light(gh + wh); relight(); shared.dusk = evening ? 1 : 0; };
+
   /* ---------- shapes ---------- */
   const buffer = (type, values) => { const b = gl.createBuffer(); gl.bindBuffer(type, b); gl.bufferData(type, values, gl.STATIC_DRAW); return b; };
   const sheet = (w, h) => { // a grid of w x h points
@@ -344,7 +360,9 @@
   const SIGN = [637.8, -18.3], signTurn = 1.344; // 46.67121, 8.01314, on the way down to the lake
   const START = [-14.5, 8.5];
   let colour = {}, things;
-  const build = () => {
+  const BOOK = [-413.3 + 0.932 * 3.2 - 0.37 * 0.7, 0, -429.3 + 0.37 * 3.2 + 0.93 * 0.7]; BOOK[1] = heightAt(BOOK[0], BOOK[2]); // on the Faulhorn
+  const marmots = [[230, -7], [380, -55], [-271, -296]].map(([x, z]) => ({ x, z, y: heightAt(x, z), gone: false, sunk: 0 }));
+  const kit = () => {
     const out = [], tri = (a, b, c, tint, glow = 0) => [a, b, c].forEach((p, i) => out.push(...p, ...colour[tint], glow[i] ?? glow));
     const quad = (a, b, c, d, tint, glow) => { tri(a, b, c, tint, glow?.length ? [glow[0], glow[1], glow[2]] : glow); tri(a, c, d, tint, glow?.length ? [glow[0], glow[2], glow[3]] : glow); };
     const box = (at, turn, [w, h, l], tint) => { // standing on `at`
@@ -353,6 +371,27 @@
       quad(p(x, 0, z), p(x, 0, -z), p(x, h, -z), p(x, h, z), tint); quad(p(-x, 0, -z), p(-x, 0, z), p(-x, h, z), p(-x, h, -z), tint); quad(p(-x, h, z), p(x, h, z), p(x, h, -z), p(-x, h, -z), tint);
       return p;
     };
+    const limb = (a, b, [w, h], tint) => { // a square beam from a to b
+      const d = b.map((v, i) => v - a[i]), l = Math.hypot(...d) || 1, flat = Math.hypot(d[0], d[2]), s = flat > 0.001 ? [-d[2] / flat, 0, d[0] / flat] : [0, 0, 1], u = [(d[1] * s[2] - d[2] * s[1]) / l, (d[2] * s[0] - d[0] * s[2]) / l, (d[0] * s[1] - d[1] * s[0]) / l];
+      const c = (e, i, j) => e.map((v, k) => v + s[k] * i * w / 2 + u[k] * j * h / 2), A = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      A.forEach(([i, j], k) => { const [m, n] = A[(k + 1) % 4]; quad(c(a, i, j), c(a, m, n), c(b, m, n), c(b, i, j), tint, 0.005); });
+      for (const e of [a, b]) quad(...A.map(([i, j]) => c(e, i, j)), tint, 0.005);
+    };
+    return { out, tri, quad, box, limb };
+  };
+  const attach = (vao, out, usage = gl.STATIC_DRAW) => {
+    gl.bindVertexArray(vao.id); gl.bindBuffer(gl.ARRAY_BUFFER, vao.data); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), usage); vao.count = out.length / 7;
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+  };
+  const holder = () => ({ id: gl.createVertexArray(), data: gl.createBuffer(), count: 0 });
+  things = holder(); const live = holder();
+  const marmot = ({ limb }, m) => {
+    const t = Math.atan2(me.z - m.z, me.x - m.x), B = 1.6, p = (x, h, z) => [m.x + B * (x * Math.cos(t) - z * Math.sin(t)), m.y + B * (h - 0.62 * m.sunk), m.z + B * (x * Math.sin(t) + z * Math.cos(t))]; // larger than life, or nobody sees it
+    limb(p(-0.02, 0, 0), p(0, 0.36, 0), [0.32, 0.304], 'fur'); limb(p(0.075, 0.05, 0), p(0.085, 0.32, 0), [0.208, 0.08], 'hide'); limb(p(-0.03, 0.42, 0), p(0.13, 0.41, 0), [0.224, 0.208], 'fur'); limb(p(0.13, 0.39, 0), p(0.17, 0.385, 0), [0.06, 0.05], 'black');
+    limb(p(-0.08, 0.03, 0), p(-0.3, 0.05, 0.05), [0.112, 0.096], 'umber'); for (const s of [-1, 1]) { limb(p(0.06, 0.28, s * 0.07), p(0.15, 0.22, s * 0.04), [0.064, 0.064], 'umber'); limb(p(-0.01, 0.48, s * 0.055), p(-0.01, 0.52, s * 0.06), [0.048, 0.064], 'fur'); }
+  };
+  const build = () => {
+    const { out, tri, quad, box, limb } = kit();
     { // the shelter: stone below, wood above, a light on inside
       const floor = Math.max(...[[-3, -2], [3, -2], [-3, 2], [3, 2]].map(([x, z]) => heightAt(x, z))) + 0.05, turn = 0.35;
       box([0, floor - 4, 0], turn, [6.5, 4.15, 4.9], 'rock');
@@ -412,9 +451,13 @@
         quad(spot(x, y + 1), spot(e, y + 1), spot(e, y), spot(x, y), inks[v >> 5], -1); x = e; if (x >= W) { x = 0; y++; }
       }
     }
-    const vao = things?.vao || gl.createVertexArray(); gl.bindVertexArray(vao); buffer(gl.ARRAY_BUFFER, new Float32Array(out));
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
-    things = { vao, count: out.length / 7 };
+    for (const m of marmots) box([m.x, m.y - 0.12, m.z], m.x, [0.6, 0.17, 0.5], 'pole'); // earth around the burrow
+    { // the summit book, in a tin on a post
+      const [x, y, z] = BOOK, t = 1.95, p = (a, h, b) => [x + a * Math.cos(t) - b * Math.sin(t), y + h, z + a * Math.sin(t) + b * Math.cos(t)];
+      box([x, y - 0.3, z], t, [0.12, 1.3, 0.12], 'wood'); box([x, y + 1, z], t, [0.5, 0.07, 0.36], 'steel');
+      for (const s of [-1, 1]) { quad(p(0, 1.085, -0.15), p(0, 1.085, 0.15), p(s * 0.21, 1.11, 0.15), p(s * 0.21, 1.11, -0.15), 'rot', 0.005); quad(p(0, 1.095, -0.135), p(0, 1.095, 0.135), p(s * 0.19, 1.125, 0.135), p(s * 0.19, 1.125, -0.135), 'white', -1); for (let i = 0; i < 6; i++) { const b = -0.1 + i * 0.038, h = 1.13; quad(p(s * 0.03, h - 0.022, b), p(s * 0.03, h - 0.022, b + 0.008), p(s * (0.13 + 0.03 * ((i * 7) % 3 - 1)), h - 0.006, b + 0.008), p(s * (0.13 + 0.03 * ((i * 7) % 3 - 1)), h - 0.006, b), 'navy', -1); } }
+    }
+    attach(things, out);
   };
   const line = gl.createVertexArray(); gl.bindVertexArray(line);
   buffer(gl.ARRAY_BUFFER, new Float32Array(path.flatMap(([x, z]) => [x, heightAt(x, z) + 2, z]))); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -426,13 +469,13 @@
   const pond = gl.createVertexArray(); gl.bindVertexArray(pond); buffer(gl.ARRAY_BUFFER, new Float32Array(ponds)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 
   /* ---------- the picture ---------- */
-  const shared = { veil: 0, heights: 0, ground: 1, picture: 2, depth: 3, peaks: 4, peakGround: 5 }, target = gl.createFramebuffer();
+  const shared = { veil: 0, dusk: 0, rings: new Array(48).fill(0), heights: 0, ground: 1, picture: 2, depth: 3, peaks: 4, peakGround: 5 }, target = gl.createFramebuffer();
   let W, Hh, coarse = 1, textures = [], view_ = 1.05;
   const colours = () => {
     const cs = getComputedStyle(document.documentElement);
     for (const n of ['paper', 'sheet', 'ink', 'faint', 'red', 'lamp', 'lake', 'forest', 'meadow', 'rock', 'summit']) { const v = parseInt(cs.getPropertyValue('--' + n).trim().slice(1), 16); colour[n] = [v >> 16, v >> 8 & 255, v & 255].map((c) => c / 255); }
     colour.wood = colour.rock.map((c, i) => c * [1.02, 0.86, 0.68][i]);
-    colour.gold = colour.rock.map((c, i) => c * 0.5 + colour.lamp[i] * 0.5); colour.teal = [0.2, 0.55, 0.55]; colour.navy = [0.2, 0.24, 0.45]; colour.steel = [0.42, 0.44, 0.46]; colour.black = [0.055, 0.055, 0.07]; colour.worn = [0.78, 0.8, 0.78]; colour.fcb = [0.03, 0.32, 0.6]; colour.rot = [0.83, 0.15, 0.22]; colour.gilt = [0.89, 0.8, 0.36]; colour.pole = [0.25, 0.19, 0.14]; colour.white = [0.95, 0.94, 0.9];
+    colour.gold = colour.rock.map((c, i) => c * 0.5 + colour.lamp[i] * 0.5); colour.teal = [0.2, 0.55, 0.55]; colour.navy = [0.2, 0.24, 0.45]; colour.hide = [0.8, 0.71, 0.58]; colour.umber = [0.66, 0.52, 0.4]; colour.fur = [0.78, 0.6, 0.38]; colour.steel = [0.42, 0.44, 0.46]; colour.black = [0.055, 0.055, 0.07]; colour.worn = [0.78, 0.8, 0.78]; colour.fcb = [0.03, 0.32, 0.6]; colour.rot = [0.83, 0.15, 0.22]; colour.gilt = [0.89, 0.8, 0.36]; colour.pole = [0.25, 0.19, 0.14]; colour.white = [0.95, 0.94, 0.9];
     Object.assign(shared, colour, { dark: dark.matches ? 1 : 0 }); build(); drawRelief();
   };
   const measure = () => {
@@ -458,7 +501,8 @@
     az: i < 2 ? 1.5 + (i ? 0.3 : -0.16) : 1.5 + 0.9 + (i - 2) / 7 * 4.7, el: i < 2 ? 0.27 + i * 0.05 : 0.24 + (i * 0.618 % 1) * 0.34,
   }));
   let chosen = null, page = null, warm = 0, told = null, walked = 0, greeted = false, home = false, basel = false;
-  const say = (text) => { if (told !== text) status.textContent = told = text; };
+  let saidAt = 0;
+  const say = (text) => { saidAt = performance.now(); if (told !== text) status.textContent = told = text; };
   const address = () => {
     let at = location.pathname;
     try { at = decodeURIComponent(at); } catch { /* show it as it came */ }
@@ -553,12 +597,76 @@
   };
   speaker.addEventListener('click', noises);
 
+  /* ---------- things to find. Nothing on the page mentions them ---------- */
+  const heard = (x, z) => { // how loud something over there is, and on which side
+    const dx = x - me.x, dz = z - me.z, d = Math.hypot(dx, dz) || 1; return { d, side: Math.max(-0.8, Math.min(0.8, (dx * Math.cos(me.yaw) + dz * Math.sin(me.yaw)) / d)) };
+  };
+  const tone = (from, to, length, loud, side = 0, type = 'sine', cut = 6000, when = 0) => {
+    if (!audio || audio.state !== 'running' || loud < 0.001) return;
+    const o = audio.createOscillator(), f = audio.createBiquadFilter(), g = audio.createGain(), p = audio.createStereoPanner(), t = audio.currentTime + when;
+    o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + length); f.type = 'lowpass'; f.frequency.value = cut; p.pan.value = side;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(loud, t + Math.min(0.12, length * 0.06)); g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    o.connect(f).connect(g).connect(p).connect(audio.destination); o.start(t); o.stop(t + length + 0.05);
+  };
+  const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven'];
+  const PAGES = [
+    'The summit book. Page one is a drawing of the view. It is mostly fog.',
+    '"Came for the sunrise. Set the alarm for the wrong day."',
+    '"The wind took my hat. If it lands near you, it suits you."',
+    '"Third time up here. First time I have seen anything."',
+    () => `The last entry has today's date: "Was looking for ${address()}. Found this instead."`,
+  ];
+  let stone = null, ringAt = 0, leaf = 0, near_ = null, hint = '', waiting = false;
+  const HINTS = { tent: () => evening ? 'sleep until morning.' : 'lie down for a bit.', book: () => 'open the tin.', water: () => 'skip a stone.' };
+  const within = (ray = facing()) => { // what you are standing at and looking at
+    const at = (x, y, z, reach, wide) => { const d = [x - me.x, y - me.y - 1.68, z - me.z]; return Math.hypot(d[0], d[2]) < reach && (d[0] * ray[0] + d[1] * ray[1] + d[2] * ray[2]) / Math.hypot(...d) > Math.cos(wide); };
+    if (jump) return null;
+    if (at(TENT[0], TENT[1] + 0.6, TENT[2], 4.6, 0.5)) return 'tent';
+    if (at(BOOK[0], BOOK[1] + 1.1, BOOK[2], 2.4, 0.6)) return 'book';
+    const l = Math.hypot(ray[0], ray[2]) || 1; return ray[1] < 0.15 && [2, 4, 6, 8].some((d) => wet(me.x + ray[0] / l * d, me.z + ray[2] / l * d)) ? 'water' : null;
+  };
+  const act = (ray) => {
+    const what = within(ray);
+    if (what === 'tent') home = true, jump = { t: 0, slow: 2.2, to: PLACES[4].stand, then: () => { sleep(); say(evening ? 'You slept through the whole day. It\'s 21:32.' : 'Morning. The fire up at the shelter is still going.'); } };
+    if (what === 'book') { const p = PAGES[leaf++ % PAGES.length]; say(typeof p === 'function' ? p() : p); puff(0, 0.25, 3000, 0.05, 'highpass'); }
+    if (what === 'water' && !stone) {
+      const pace = 11 + Math.random() * 3, flat = Math.max(0, 1 - Math.abs(me.pitch + 0.08) * 2.2);
+      stone = { x: me.x + Math.sin(me.yaw) * 0.6, y: me.y + 1.2, z: me.z - Math.cos(me.yaw) * 0.6, vx: Math.sin(me.yaw) * pace, vy: 1 + Math.sin(me.pitch) * 5, vz: -Math.cos(me.yaw) * pace, spin: 0, hops: 0, most: 1 + Math.floor(flat * (1 + Math.random() * 8)) };
+      puff(0, 0.2, 1200, 0.05);
+    }
+    if (what === 'book') hint = told; // gone once you turn away
+    if (what) wake();
+    return !!what;
+  };
+  const splash = (x, z, strength) => { if (!calm.matches) shared.rings.splice(ringAt++ % 12 * 4, 4, x, z, time, strength); };
+  const roam = (dt) => {
+    if (stone) {
+      const s = stone; s.vy -= 9.8 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; s.spin += dt * 18;
+      const lake = lakes.find((l) => l.near.has(Math.round(s.z / cell + SHELTER[1]) * gw + Math.round(s.x / cell + SHELTER[0]))), { d, side } = heard(s.x, s.z), loud = 1 / (1 + d / 14);
+      if (s.y < heightAt(s.x, s.z) && !(lake && heightAt(s.x, s.z) < lake.level)) { stone = null; puff(0, 0.1, 300, 0.1 * loud); say(hint = s.hops ? `${NUMBERS[s.hops]}, and then the shore.` : 'That one stayed on land.'); }
+      else if (lake && s.y < lake.level) {
+        s.y = lake.level; const sinks = s.hops >= s.most; splash(s.x, s.z, sinks ? 1 : 0.8); tone(sinks ? 420 : 900 + s.hops * 60, sinks ? 160 : 1300 + s.hops * 60, sinks ? 0.22 : 0.09, 0.2 * loud, side); puff(0, 0.12, 1800, 0.12 * loud);
+        if (sinks) { stone = null; say(hint = s.hops < 2 ? 'Plop.' : `${NUMBERS[s.hops]} skips.`); } else { s.hops++; s.vx *= 0.8; s.vz *= 0.8; s.vy = 2.5 * 0.88 ** s.hops; }
+      }
+    }
+    for (const m of marmots) {
+      const { d, side } = heard(m.x, m.z);
+      if (!m.gone && d < 8) { m.gone = true; if (!evening) for (const w of [0, 0.32]) tone(3100, 2500, 0.2, 0.09, side, 'sine', 8000, w); } else if (m.gone && d > 34) m.gone = false;
+      m.sunk = Math.max(0, Math.min(1, m.sunk + (m.gone ? dt * 3.5 : -dt * 0.8)));
+    }
+    const what = within(); waiting = false;
+    if (!what) { if (hint && told === hint) say(''); near_ = null; hint = ''; }
+    else if (what !== near_ && !stone && performance.now() - saidAt > 3500) { near_ = what; say(hint = `${touch ? 'Tap' : 'Press E'} to ${HINTS[what]()}`); }
+    else waiting = what !== near_;
+  };
+
   /* ---------- controls ---------- */
   const MOVES = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', ShiftLeft: 'run', ShiftRight: 'run' };
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (MOVES[e.code]) { keys.add(MOVES[e.code]); if (e.code.startsWith('Arrow')) e.preventDefault(); wake(); }
     if (e.code === 'KeyM' && !e.repeat) noises();
+    if (e.code === 'KeyE' && !e.repeat) act(facing());
     if (e.code === 'Enter' && e.target === document.body) spot(facing(), 0.3);
   });
   addEventListener('keyup', (e) => keys.delete(MOVES[e.code]));
@@ -567,7 +675,7 @@
   const rayAt = (x, y) => { const r = view.getBoundingClientRect(), t = Math.tan(view_ / 2), a = (x - r.left) / r.width * 2 - 1, b = 1 - (y - r.top) / r.height * 2, { ahead, right, above } = frameOf(); const v = ahead.map((c, i) => c + right[i] * a * t * W / Hh + above[i] * b * t), l = Math.hypot(...v); return v.map((c) => c / l); };
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button) return;
-    if (locked()) { spot(facing(), 0.12); return; }
+    if (locked()) { spot(facing(), 0.12) || act(facing()); return; }
     if (e.pointerType === 'touch' && e.clientX < view.clientWidth * 0.45 && e.clientY > view.clientHeight * 0.4 && stick.id === null) Object.assign(stick, { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, moved: 0 });
     else if (look.id === null) Object.assign(look, { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 });
     canvas.setPointerCapture(e.pointerId); wake();
@@ -582,7 +690,7 @@
     if (e.pointerId === stick.id) Object.assign(stick, { id: null, dx: 0, dy: 0 });
     if (e.pointerId === look.id) look.id = null;
     if (!tap) return;
-    const hit = spot(rayAt(e.clientX, e.clientY), e.pointerType === 'touch' ? 0.11 : 0.05);
+    const ray = rayAt(e.clientX, e.clientY), hit = spot(ray, e.pointerType === 'touch' ? 0.11 : 0.05); if (!hit) act(ray);
     if (!hit && e.pointerType !== 'touch') Promise.resolve(canvas.requestPointerLock?.()).catch(() => {}); // dragging still works without it
   };
   canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
@@ -597,7 +705,7 @@
     me.vx += (dir[0] * pace - me.vx) * ease; me.vz += (dir[1] * pace - me.vz) * ease;
     let x = me.x + me.vx * dt, z = me.z + me.vz * dt;
     const c = Math.cos(0.35), n = Math.sin(0.35), a = x * c + z * n, b = -x * n + z * c; // not through the walls
-    if ((Math.abs(a) < 3.5 && Math.abs(b) < 2.7) || Math.hypot(x - TENT[0], z - TENT[2]) < 2 || Math.hypot(x - SIGN[0], z - SIGN[1]) < 0.55 || (wet(x, z) && !wet(me.x, me.z))) { x = me.x; z = me.z; me.vx = me.vz = 0; }
+    if ((Math.abs(a) < 3.5 && Math.abs(b) < 2.7) || Math.hypot(x - TENT[0], z - TENT[2]) < 2 || Math.hypot(x - SIGN[0], z - SIGN[1]) < 0.55 || Math.hypot(x - BOOK[0], z - BOOK[2]) < 0.6 || (wet(x, z) && !wet(me.x, me.z))) { x = me.x; z = me.z; me.vx = me.vz = 0; }
     const fx = x - FIRE[0], fz = z - FIRE[2], fd = Math.hypot(fx, fz); if (fd < 1.9) { x = FIRE[0] + fx / (fd || 1) * 1.9; z = FIRE[2] + fz / (fd || 1) * 1.9; }
     me.x = Math.max((10 - SHELTER[0]) * cell, Math.min((gw - 11 - SHELTER[0]) * cell, x)); me.z = Math.max((10 - SHELTER[1]) * cell, Math.min((gh - 11 - SHELTER[1]) * cell, z));
     const speed = Math.hypot(me.vx, me.vz), before = Math.floor(me.stride);
@@ -609,8 +717,8 @@
   };
   const travel = (dt) => { // the picture dissolves, and comes back somewhere else
     if (!jump) return;
-    const before = jump.t; jump.t += calm.matches ? 1 : dt / 0.7;
-    if (before < 1 && jump.t >= 1) { [me.x, me.z, me.yaw] = jump.to; me.pitch = 0; me.vx = me.vz = 0; me.y = heightAt(me.x, me.z); if (!chosen && !page) { greeted = true; say(''); } }
+    const before = jump.t; jump.t += calm.matches ? 1 : dt / (jump.slow ?? 0.7);
+    if (before < 1 && jump.t >= 1) { [me.x, me.z, me.yaw] = jump.to; me.pitch = 0; me.vx = me.vz = 0; me.y = heightAt(me.x, me.z); if (!chosen && !page) { greeted = true; say(''); } jump.then?.(); }
     shared.veil = jump.t < 1 ? jump.t : Math.max(0, 2 - jump.t);
     if (jump.t >= 2) jump = null;
   };
@@ -638,7 +746,7 @@
     const close = path.map(([x, z], i) => [Math.hypot(x - me.x, z - me.z), i]).filter(([, i]) => i < path.length - 1).sort((x, y) => x[0] - y[0]).slice(0, 24);
     Object.assign(shared, {
       eye, time, day, ahead, bolt, right: right.map((v) => v * a / t), above: above.map((v) => v / t), sun: [Math.cos(sun.el) * sun.x, Math.sin(sun.el), Math.cos(sun.el) * sun.z],
-      fire: [FIRE[0], FIRE[1] + 0.5, FIRE[2], flicker * (1 - 0.45 * day)], camp: [TENT[0], TENT[1] + 0.5, TENT[2], 0.55 * (1 - 0.6 * day)], trail: close.flatMap(([, i]) => [...path[i], ...path[i + 1]]), shift: [Math.round(me.yaw * Hh * t / 2) & 7, Math.round(me.pitch * Hh * t / 2) & 7],
+      fire: [FIRE[0], FIRE[1] + 0.5, FIRE[2], flicker * (1 - 0.45 * day)], camp: [TENT[0], TENT[1] + 0.5, TENT[2], (evening ? 0.8 : 0.55) * (1 - 0.6 * day)], trail: close.flatMap(([, i]) => [...path[i], ...path[i + 1]]), shift: [Math.round(me.yaw * Hh * t / 2) & 7, Math.round(me.pitch * Hh * t / 2) & 7],
     });
     if (relief.rows) { const x = Math.round(along[close[0][1]] / far * (relief.rows.length - 1)); dotAt.style.transform = `translate(${x}px, ${relief.rows[x]}px)`; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.viewport(0, 0, W, Hh); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -653,7 +761,11 @@
     use('water'); gl.bindVertexArray(pond); gl.drawArrays(gl.TRIANGLES, 0, ponds.length / 3); gl.bindVertexArray(empty);
     use('rocks'); set({ across: 64, apart: 2.6 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, 64 * 64);
     const blades = touch ? 84 : 150; use('grass'); set({ across: blades, apart: 0.4 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, blades * blades);
-    use('things'); gl.bindVertexArray(things.vao); gl.drawArrays(gl.TRIANGLES, 0, things.count);
+    use('things'); gl.bindVertexArray(things.id); gl.drawArrays(gl.TRIANGLES, 0, things.count);
+    const now_ = kit(), away = (o) => Math.hypot(o.x - me.x, o.z - me.z); // whatever moves is put together again for every picture
+    for (const m of marmots) if (m.sunk < 1 && !evening && away(m) < 70) marmot(now_, m);
+    if (stone) now_.box([stone.x, stone.y - 0.03, stone.z], stone.spin, [0.13, 0.05, 0.13], 'worn');
+    if (now_.out.length) { attach(live, now_.out, gl.DYNAMIC_DRAW); gl.drawArrays(gl.TRIANGLES, 0, live.count); }
     use('line'); gl.bindVertexArray(line); gl.drawArrays(gl.LINE_STRIP, 0, path.length);
     gl.bindVertexArray(empty); use('sky'); gl.drawArrays(gl.TRIANGLES, 0, 3);
     use('card');
@@ -687,16 +799,16 @@
       for (const p of planes) p.az += p.way * p.speed * dt;
       // far lightning: a glow in the cloud that comes and goes, and much later a rumble
       if (time > nextBolt + 2) { bolt = [0, (Math.random() - 0.5) * 0.5]; nextBolt = time + 11 + Math.random() * 14; }
-      const glow = time - nextBolt; if (glow > 0 && glow - dt <= 0) puff(5, 5, 90, 0.35, 'lowpass');
+      const glow = time - nextBolt; if (glow > 0 && glow - dt <= 0 && !evening) puff(5, 5, 90, 0.35, 'lowpass');
       bolt[0] = glow > 0 ? Math.sin(glow / 2 * Math.PI) ** 2 : 0;
-      if (row >= gh + wh) { for (const m of maps) { gl.activeTexture(gl.TEXTURE0 + m.unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, m.w, m.h, gl.RGBA, gl.UNSIGNED_BYTE, m.lit); } row = 0; position(); }
+      if (row >= gh + wh) relight();
       light(4);
     }
-    travel(dt); events(dt); draw();
+    travel(dt); events(dt); roam(dt); draw();
     // fewer, bigger dots if this machine can't keep up
     slow = gap > 24 && gap < 200 ? slow + 1 : Math.max(0, slow - 0.5);
     if (slow > 45 && coarse < 2.5) { coarse += 0.5; slow = 0; measure(); }
-    if (!calm.matches || moving || keys.size || stick.id !== null || look.id !== null || locked() || page?.state === 'falling' || jump) frame = requestAnimationFrame(loop); else last = null;
+    if (!calm.matches || moving || keys.size || stick.id !== null || look.id !== null || locked() || page?.state === 'falling' || jump || stone || waiting) frame = requestAnimationFrame(loop); else last = null;
   };
   const wake = () => { if (frame === null) frame = requestAnimationFrame(loop); };
 
