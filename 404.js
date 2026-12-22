@@ -84,7 +84,7 @@
   const vec3 WIDE = vec3(${WX.toFixed(1)}, ${WZ.toFixed(1)}, ${wcell.toFixed(1)}); const ivec2 SPAN = ivec2(${ww}, ${wh});
   bool within(vec2 p, float rim) { vec2 g = p / CELL + HOME; return all(greaterThan(g, vec2(rim))) && all(lessThan(g, vec2(SIZE) - 1. - rim)); }
   float scree(vec2 p) { return smoothstep(.55, .7, noise(p * .017 + 3.)) * (1. - smoothstep(500., 1100., length(p))); } // loose stone below the shelter
-  float offTrail(vec2 p) { float d = 1e9; for (int i = 0; i < 24; i++) { vec2 a = trail[i].xy, b = trail[i].zw - a, q = p - a; d = min(d, length(q - b * clamp(dot(q, b) / max(dot(b, b), .01), 0., 1.))); } return d; }
+  float offTrail(vec2 p) { float d = 1e9; for (int i = 0; i < 24; i++) { vec2 a = trail[i].xy, b = trail[i].zw - a, q = p - a; q -= b * clamp(dot(q, b) / max(dot(b, b), .01), 0., 1.); d = min(d, dot(q, q)); } return sqrt(d); }
   `;
   // colour and how many dots: ink gathers in the shadows on paper, light on black
   const SHADE = `
@@ -124,12 +124,12 @@
     dots = mix(dots, vec4(mix(lake, summit, .55 + .3 * day), dark > .5 ? .26 + .3 * day - .13 * night : .12 + .2 * night), fog);
   }`;
   const GRASS_V = COMMON + `
-  uniform int across; uniform float apart; out vec3 at; out vec3 tint; out float light;
+  uniform int across; uniform float apart; uniform vec3 part; out vec3 at; out vec3 tint; out float light;
   void main() {
-    ivec2 n = ivec2(gl_InstanceID % across, gl_InstanceID / across) - across / 2; vec2 c = floor(eye.xz / apart) + vec2(n);
+    ivec2 n = ivec2(gl_InstanceID % int(part.z), gl_InstanceID / int(part.z)) + ivec2(part.xy); vec2 c = floor(eye.xz / apart) + vec2(n);
     float a = hash(c), b = hash(c + 71.3), reach = float(across) * apart * .5; vec2 p = (c + vec2(a, b)) * apart;
-    float far = distance(p, eye.xz), size = 1. - smoothstep(reach * .62, reach * .95, far); vec4 g = groundAt(p); vec2 lean = (g.yz - .5) * 4.;
-    if (dot(lean, lean) > .9 || length(p) < 4.6 || distance(p, fire.xz) < 1.5 || offTrail(p) < .75) size = 0.;
+    float far = distance(p, eye.xz), size = 1. - smoothstep(reach * .62, reach * .95, far); gl_Position = vec4(0, 0, 2, 1); if (size <= 0.) return; vec4 g = groundAt(p); vec2 lean = (g.yz - .5) * 4.;
+    if (dot(lean, lean) > .9 || length(p) < 4.6 || distance(p, fire.xz) < 1.5 || offTrail(p) < .75 || (gl_VertexID > 17 && b >= .06)) return;
     size *= (.45 + .9 * noise(p * .11)) * (1. - scree(p) * .9);
     int blade = gl_VertexID / 3, corner = gl_VertexID % 3; float t = hash(c + float(blade) * 3.7), turn = t * 6.283, wind = sin(time * 1.1 + p.x * .25 + p.y * .13) * .06 + .03 * sin(time * 2.7 + a * 9.);
     vec2 side = vec2(cos(turn), sin(turn)); at = vec3(p, 0.).xzy; at.xz += side.yx * (.03 + .13 * t); light = g.x;
@@ -144,14 +144,15 @@
   }`;
   const PLAIN_F = COMMON + SHADE + `in vec3 at; in vec3 tint; in float light; void main() { dots = shade(at, tint, light); }`;
   const ROCK_V = COMMON + `
-  uniform int across; uniform float apart; out vec3 at; out vec4 tint;
+  uniform int across; uniform float apart; uniform vec3 part; out vec3 at; out vec4 tint;
   const vec3 P[6] = vec3[6](vec3(1, 0, 0), vec3(0, 0, 1), vec3(-1, 0, 0), vec3(0, 0, -1), vec3(0, 1, 0), vec3(0, -1, 0));
   const int F[24] = int[24](0, 4, 1, 1, 4, 2, 2, 4, 3, 3, 4, 0, 1, 5, 0, 2, 5, 1, 3, 5, 2, 0, 5, 3);
   void main() {
-    ivec2 n = ivec2(gl_InstanceID % across, gl_InstanceID / across) - across / 2; vec2 c = floor(eye.xz / apart) + vec2(n);
+    ivec2 n = ivec2(gl_InstanceID % int(part.z), gl_InstanceID / int(part.z)) + ivec2(part.xy); vec2 c = floor(eye.xz / apart) + vec2(n);
     float a = hash(c + 5.1), b = hash(c + 17.7), s = hash(c + 31.); vec2 p = (c + vec2(a, b)) * apart;
     float loose = max(scree(p) * .85, .55 * (1. - smoothstep(10., 45., length(p)))), some = .3 + .6 * loose; s = s < some && length(p) > 7. && distance(p, fire.xz) > 4. && offTrail(p) > 1.2 ? .14 + .2 * loose + 1.1 * pow(s / some, 5.) * smoothstep(12., 40., length(p)) : 0.;
     s *= 1. - smoothstep(.8, 1., distance(p, eye.xz) / (float(across) * apart * .5));
+    if (s <= 0.) { gl_Position = vec4(0, 0, 2, 1); return; }
     int k = F[gl_VertexID]; vec3 v = P[k]; v *= .7 + .6 * hash(c + float(k) * 9.1); v.y *= .35 + .4 * a; float t = a * 6.; v.xz = mat2(cos(t), sin(t), -sin(t), cos(t)) * v.xz;
     at = vec3(p.x, heightAt(p) + s * .12, p.y) + v * s; tint = vec4(mix(rock, summit, b), 0.); gl_Position = camera * vec4(at, 1.);
   }`;
@@ -236,7 +237,7 @@
     vec3 look = normalize(at - eye), back = reflect(look, normalize(vec3(ripple.x, 1., ripple.y))); back.y = max(back.y, .01);
     vec4 seen = skyAt(back); float t = 25.;
     for (int i = 0; i < 38; i++) {
-      vec3 q = at + back * t; bool here = within(q.xz, 1.); ivec2 n = here ? ivec2(q.xz / CELL + HOME + .5) : ivec2((q.xz - WIDE.xy) / WIDE.z + .5);
+      vec3 q = at + back * t; if (q.y > ${((Math.max(hi, whi) - lo) * TALL).toFixed(1)}) break; bool here = within(q.xz, 1.); ivec2 n = here ? ivec2(q.xz / CELL + HOME + .5) : ivec2((q.xz - WIDE.xy) / WIDE.z + .5);
       if (!here && (any(lessThan(n, ivec2(0))) || any(greaterThanEqual(n, SPAN)))) break;
       if ((here ? texelFetch(heights, n, 0).r : texelFetch(peaks, n, 0).r) > q.y) {
         float light = here ? texelFetch(ground, n, 0).r : texelFetch(peakGround, n, 0).r; vec3 tint = q.y / ${TALL.toFixed(2)} + ${lo.toFixed(1)} > 2500. ? summit : mix(forest, rock, .4);
@@ -256,7 +257,7 @@
   // everything that always faces you: 0 flames, 1 smoke, 2 plane, 3 trail, 4 the page, 5 the thread above it, 6 a light far away, 7 a shooting star
   const CARD_V = COMMON + `uniform vec3 place, wide, tall; out vec2 uv; void main() { uv = vec2(gl_VertexID & 1, gl_VertexID >> 1); gl_Position = camera * vec4(place + wide * (uv.x - .5) + tall * uv.y, 1.); }`;
   const CARD_F = COMMON + `
-  uniform int kind; uniform float chosen, seed; in vec2 uv; out vec4 dots;
+  uniform int kind; uniform float chosen, seed; uniform vec2 shift; in vec2 uv; out vec4 dots;
   const int PLANE[5] = int[5](24, 508, 511, 3, 1); // rows from below, nine dots wide
   void main() {
     float x = uv.x * 2. - 1.;
@@ -265,7 +266,7 @@
       if (body < .2) discard; dots = vec4(mix(red, mix(lamp, vec3(1., .96, .8), smoothstep(.75, 1.1, body)), smoothstep(.3, .6, body)), .97);
     } else if (kind == 1) {
       float c = sin(uv.y * 5. - time * .5) * .22 * uv.y, n = noise(vec2(x * 3., uv.y * 8. - time * .5)); float t = (1. - uv.y) * smoothstep(.12 + uv.y * .7, 0., abs(x - c)) * n * .75;
-      if (t < hash(floor(gl_FragCoord.xy)) * .6 + .03) discard; dots = vec4(faint, .8);
+      if (t < hash(floor(gl_FragCoord.xy) + shift) * .6 + .03) discard; dots = vec4(faint, .8);
     } else if (kind == 2) {
       if (night > .5) { // at night only its lights
         vec2 q = uv * vec2(9, 5); float on = fract(time * .75 + seed); bool strobe = on < .07 || (on > .14 && on < .2);
@@ -274,17 +275,29 @@
       }
       ivec2 p = ivec2(uv * vec2(9, 5)); if ((PLANE[p.y] >> p.x & 1) == 0) discard; dots = vec4(mix(ink, red, chosen), 1.);
     } else if (kind == 3) {
-      float t = uv.x, w = .12 + .8 * t, y = abs(uv.y * 2. - 1. + sin(t * 9.) * .15 * t); if (y > w || (1. - .8 * night) * (1. - t) * (1. - y / w * .6) < hash(floor(gl_FragCoord.xy)) + .05) discard; dots = vec4(mix(dark > .5 ? summit : faint, red, chosen), .85);
+      float t = uv.x, w = .12 + .8 * t, y = abs(uv.y * 2. - 1. + sin(t * 9.) * .15 * t); if (y > w || (1. - .8 * night) * (1. - t) * (1. - y / w * .6) < hash(floor(gl_FragCoord.xy) + shift) + .05) discard; dots = vec4(mix(dark > .5 ? summit : faint, red, chosen), .85);
     } else if (kind == 4) {
       vec2 p = uv * vec2(14, 18); bool fold = p.x > 9. && p.y > 13. && p.x + p.y > 27.; if (fold) discard;
       bool line = min(p.x, 14. - p.x) < 1. || min(p.y, 18. - p.y) < 1.; dots = line ? vec4(vec3(.06), 1.) : vec4(vec3(1.), 1.);
-    } else if (kind == 7) { if (abs(uv.y - .5) > .1 + .4 * uv.x || uv.x * chosen < hash(floor(gl_FragCoord.xy))) discard; dots = dark > .5 ? vec4(1., .98, .9, 1.) : vec4(0.);
-    } else if (kind == 6) { float d = length(uv * 2. - 1.); if (d > 1. || (1. - d) * 1.3 < hash(floor(gl_FragCoord.xy))) discard; dots = vec4(lamp, 1.);
+    } else if (kind == 7) { if (abs(uv.y - .5) > .1 + .4 * uv.x || uv.x * chosen < hash(floor(gl_FragCoord.xy) + shift)) discard; dots = dark > .5 ? vec4(1., .98, .9, 1.) : vec4(0.);
+    } else if (kind == 6) { float d = length(uv * 2. - 1.); if (d > 1. || (1. - d) * 1.3 < hash(floor(gl_FragCoord.xy) + shift)) discard; dots = vec4(lamp, 1.);
     } else { if (fract(uv.y * 30. - time * .3) > .4) discard; dots = vec4(red, .9); }
   }`;
   // drawn a little nearer than it is, so the ground doesn't swallow it, but never so much that it shows through a mountain
   const LINE_V = COMMON + `layout(location = 0) in vec3 p; out float far; void main() { far = distance(p, eye); vec3 q = p - vec3(0, 1.7 * (1. - smoothstep(120., 500., far)), 0); gl_Position = camera * vec4(q + (eye - q) / far * min(far * .005 + far * far * 2.5e-7, 45.), 1.); }`;
   const LINE_F = COMMON + `in float far; out vec4 dots; void main() { if (far < 130.) discard; dots = vec4(red, 1.); }`;
+  // grass and stones thinner than a dot would blink while you walk: each picture is blended with the last one, moved to where things are now
+  const STEADY_F = COMMON + `
+  uniform sampler2D picture, depth, past; uniform vec3 ahead, right, above; uniform vec2 window; uniform mat4 before; uniform float keep; out vec4 dots;
+  const ivec2 NEXT[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy), top = textureSize(depth, 0) - 1; dots = texelFetch(picture, p, 0); if (keep <= 0.) return;
+    vec2 s = gl_FragCoord.xy / window * 2. - 1.; float z = .25 / (1. - texelFetch(depth, p, 0).r * (1. - .25 / 45000.));
+    vec4 q = before * vec4(eye + (ahead + right * s.x + above * s.y) * z, 1.); vec2 uv = q.xy / q.w * .5 + .5;
+    if (q.w <= 0. || any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1)))) return;
+    vec4 low = dots, high = dots; for (int k = 0; k < 4; k++) { vec4 c = texelFetch(picture, clamp(p + NEXT[k], ivec2(0), top), 0); low = min(low, c); high = max(high, c); }
+    vec4 old = clamp(textureLod(past, uv, 0.), low, high), change = dots - old; dots = old + change * (1. - keep) + sign(change) * min(abs(change) * keep, .5 / 255.); // the last bit gets there too
+  }`;
   const DOTS_F = `#version 300 es
   precision highp float; uniform sampler2D picture, depth; uniform vec3 paper, ink; uniform vec2 shift; uniform float dark, below, veil; out vec4 colour;
   float bayer(ivec2 p) { int v = 0; for (int b = 0; b < 3; b++) { int x = p.x >> b & 1, y = p.y >> b & 1; v = v * 4 + (x ^ y) * 2 + y; } return (float(v) + .5) / 64.; }
@@ -313,18 +326,15 @@
   };
   try {
     program('land', LAND_V, LAND_F); program('grass', GRASS_V, PLAIN_F); program('rocks', ROCK_V, SOLID_F); program('things', THING_V, SOLID_F);
-    program('sky', SKY_V, SKY_F); program('peaks', PEAKS_V, PEAKS_F); program('water', WATER_V, WATER_F); program('card', CARD_V, CARD_F); program('line', LINE_V, LINE_F); program('dots', SKY_V, DOTS_F);
+    program('sky', SKY_V, SKY_F); program('peaks', PEAKS_V, PEAKS_F); program('water', WATER_V, WATER_F); program('card', CARD_V, CARD_F); program('line', LINE_V, LINE_F); program('steady', SKY_V, STEADY_F); program('dots', SKY_V, DOTS_F);
   } catch (error) { console.warn('The view could not start.', error.message); return; }
   let using;
-  const use = (name) => { using = programs[name]; gl.useProgram(using.p); set(shared); };
-  const set = (values) => {
-    for (const [name, v] of Object.entries(values)) {
-      const u = using.at[name]; if (!u) continue;
-      const [l, type] = u;
+  const use = (name) => { using = programs[name]; gl.useProgram(using.p); for (const n in using.at) if (n in shared) give(using.at[n], shared[n]); };
+  const give = ([l, type], v) => {
       if (type === gl.FLOAT) gl.uniform1f(l, v); else if (type === gl.FLOAT_VEC2) gl.uniform2fv(l, v); else if (type === gl.FLOAT_VEC3) gl.uniform3fv(l, v);
       else if (type === gl.FLOAT_VEC4) gl.uniform4fv(l, v); else if (type === gl.FLOAT_MAT4) gl.uniformMatrix4fv(l, false, v); else gl.uniform1i(l, v);
-    }
   };
+  const set = (values) => { for (const n in values) if (using.at[n]) give(using.at[n], values[n]); };
   const texture = (unit, format, w, h, layout, type, pixels, filter) => {
     const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texImage2D(gl.TEXTURE_2D, 0, format, w, h, 0, layout, type, pixels);
@@ -361,6 +371,12 @@
   position(); light(gh + wh);
   for (const m of maps) texture(m.unit, gl.RGBA8, m.w, m.h, gl.RGBA, gl.UNSIGNED_BYTE, m.lit, gl.LINEAR);
 
+  const show = (m, from, to) => { if (to <= from) return; gl.activeTexture(gl.TEXTURE0 + m.unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, m.w, to - from, gl.RGBA, gl.UNSIGNED_BYTE, m.lit, from * m.w * 4); };
+  let due = gh + wh; // rows still to do; none once the sun stands still
+  const follow = () => { // the light follows the sun row by row: all at once is a jolt through the whole picture
+    const was = sun.el, from = row; position(); if (sun.el !== was) due = gh + wh; if (due <= 0) return;
+    light(2); due -= 2; show(maps[0], from, Math.min(row, gh)); show(maps[1], Math.max(0, from - gh), row - gh); if (row >= gh + wh) row = 0;
+  };
   const relight = () => { for (const m of maps) { gl.activeTexture(gl.TEXTURE0 + m.unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, m.w, m.h, gl.RGBA, gl.UNSIGNED_BYTE, m.lit); } row = 0; position(); };
   const settle = () => { row = 0; position(); light(gh + wh); relight(); };
   const sleep = () => { evening = !evening; since = clock; settle(); shared.dusk = evening ? 1 : 0; };
@@ -370,12 +386,15 @@
   /* ---------- shapes ---------- */
   const buffer = (type, values) => { const b = gl.createBuffer(); gl.bindBuffer(type, b); gl.bufferData(type, values, gl.STATIC_DRAW); return b; };
   const sheet = (w, h) => { // a grid of w x h points
-    const index = new Uint32Array((w - 1) * (h - 1) * 6);
-    for (let j = 0, k = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++, k += 6) { const a = j * w + i; index.set([a, a + w, a + 1, a + 1, a + w, a + w + 1], k); }
+    const index = new Uint32Array((w - 1) * (h - 1) * 6), tiles = []; let k = 0;
+    for (let v = 0; v < h - 1; v += TILE) for (let u = 0; u < w - 1; u += TILE) { // in tiles, so that those behind you can be left out
+      const from = k; for (let j = v; j < Math.min(h - 1, v + TILE); j++) for (let i = u; i < Math.min(w - 1, u + TILE); i++, k += 6) { const a = j * w + i; index.set([a, a + w, a + 1, a + 1, a + w, a + w + 1], k); }
+      tiles.push([u + TILE / 2, v + TILE / 2, from, k - from]);
+    }
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao); buffer(gl.ELEMENT_ARRAY_BUFFER, index); gl.bindVertexArray(null);
-    return { vao, count: index.length };
+    return { vao, tiles };
   };
-  const NEAR = 129, near = sheet(NEAR, NEAR), all = sheet(gw, gh), around = sheet(ww, wh), empty = gl.createVertexArray();
+  const TILE = 32, NEAR = 129, near = sheet(NEAR, NEAR), all = sheet(gw, gh), around = sheet(ww, wh), empty = gl.createVertexArray();
   const FIRE = [-5.5, 0, 6.5]; FIRE[1] = heightAt(FIRE[0], FIRE[2]);
   const TENT = [1440.3, 0, 343.4]; TENT[1] = heightAt(TENT[0], TENT[2]); // 46.66796, 8.02364, between the two lakes
   const SIGN = [637.8, -18.3], signTurn = 1.344; // 46.67121, 8.01314, on the way down to the lake
@@ -500,19 +519,24 @@
   const pond = gl.createVertexArray(); gl.bindVertexArray(pond); buffer(gl.ARRAY_BUFFER, new Float32Array(ponds)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 
   /* ---------- the picture ---------- */
-  const shared = { veil: 0, dusk: 0, night: 0, torch: 0, rings: new Array(48).fill(0), heights: 0, ground: 1, picture: 2, depth: 3, peaks: 4, peakGround: 5 }, target = gl.createFramebuffer();
-  let W, Hh, coarse = 1, textures = [], view_ = 1.05;
+  const shared = { veil: 0, dusk: 0, night: 0, torch: 0, rings: new Array(48).fill(0), heights: 0, ground: 1, picture: 2, depth: 3, peaks: 4, peakGround: 5 }, target = gl.createFramebuffer(), steady = [gl.createFramebuffer(), gl.createFramebuffer()];
+  let W, Hh, coarse = 1, extra = 0, ratio = 0, slow = 0, heavy = 0, given = false, textures = [], view_ = 1.05, fresh = true;
   const colours = () => {
     const cs = getComputedStyle(document.documentElement);
     for (const n of ['paper', 'sheet', 'ink', 'faint', 'red', 'lamp', 'lake', 'forest', 'meadow', 'rock', 'summit']) { const v = parseInt(cs.getPropertyValue('--' + n).trim().slice(1), 16); colour[n] = [v >> 16, v >> 8 & 255, v & 255].map((c) => c / 255); }
     colour.wood = colour.rock.map((c, i) => c * [1.02, 0.86, 0.68][i]);
     colour.gold = colour.rock.map((c, i) => c * 0.5 + colour.lamp[i] * 0.5); colour.teal = [0.2, 0.55, 0.55]; colour.navy = [0.2, 0.24, 0.45]; colour.hide = [0.8, 0.71, 0.58]; colour.umber = [0.66, 0.52, 0.4]; colour.fur = [0.78, 0.6, 0.38]; colour.steel = [0.42, 0.44, 0.46]; colour.black = [0.055, 0.055, 0.07]; colour.worn = [0.78, 0.8, 0.78]; colour.fcb = [0.03, 0.32, 0.6]; colour.rot = [0.83, 0.15, 0.22]; colour.gilt = [0.89, 0.8, 0.36]; colour.pole = [0.25, 0.19, 0.14]; colour.white = [0.95, 0.94, 0.9];
-    Object.assign(shared, colour, { dark: dark.matches ? 1 : 0 }); build(); drawRelief();
+    Object.assign(shared, colour, { dark: dark.matches ? 1 : 0 }); fresh = true; build(); drawRelief();
   };
   const measure = () => {
+    // a dot is a whole number of screen pixels: stretched unevenly (at 125 or 150 %), the pattern shimmers with every move
+    const area = view.clientWidth * view.clientHeight; if (ratio !== devicePixelRatio || area < heavy * 0.7) { extra = slow = 0; given = false; } // zoomed or smaller: try fine dots again
+    ratio = devicePixelRatio; coarse = (Math.max(1, Math.round(ratio)) + extra) / ratio;
     W = canvas.width = Math.ceil(view.clientWidth / coarse); Hh = canvas.height = Math.ceil(view.clientHeight / coarse);
+    canvas.style.width = `${W * coarse}px`; canvas.style.height = `${Hh * coarse}px`;
     for (const t of textures) gl.deleteTexture(t);
-    textures = [texture(2, gl.RGBA8, W, Hh, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.NEAREST), texture(3, gl.DEPTH_COMPONENT24, W, Hh, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null, gl.NEAREST)];
+    textures = [texture(2, gl.RGBA8, W, Hh, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.NEAREST), texture(3, gl.DEPTH_COMPONENT24, W, Hh, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null, gl.NEAREST), ...[6, 7].map((unit) => texture(unit, gl.RGBA8, W, Hh, gl.RGBA, gl.UNSIGNED_BYTE, null, gl.LINEAR))]; fresh = true;
+    steady.forEach((f, i) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, textures[2 + i], 0); });
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, textures[0], 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, textures[1], 0);
     view_ = W > Hh ? 1.02 : 1.2; // how much you see, up and down
@@ -789,7 +813,7 @@
   const travel = (dt) => { // the picture dissolves, and comes back somewhere else
     if (!jump) return;
     const before = jump.t; jump.t += calm.matches ? 1 : dt / (jump.slow ?? 0.7);
-    if (before < 1 && jump.t >= 1) { [me.x, me.z, me.yaw] = jump.to; me.pitch = 0; me.vx = me.vz = me.roll = 0; flight = null; me.y = heightAt(me.x, me.z); if (!chosen && !page) { greeted = true; say(''); } jump.then?.(); }
+    if (before < 1 && jump.t >= 1) { [me.x, me.z, me.yaw] = jump.to; me.pitch = 0; me.vx = me.vz = me.roll = 0; flight = null; me.y = heightAt(me.x, me.z); fresh = true; if (!chosen && !page) { greeted = true; say(''); } jump.then?.(); }
     shared.veil = jump.t < 1 ? jump.t : Math.max(0, 2 - jump.t);
     if (jump.t >= 2) jump = null;
   };
@@ -805,33 +829,57 @@
   };
 
   /* ---------- drawing ---------- */
-  let time = 0, bolt = [0, 0], nextBolt = 7;
-  const frameOf = () => { const ahead = facing(), side = [Math.cos(me.yaw), 0, Math.sin(me.yaw)], up = [side[1] * ahead[2] - side[2] * ahead[1], side[2] * ahead[0] - side[0] * ahead[2], side[0] * ahead[1] - side[1] * ahead[0]], c = Math.cos(me.roll), n = Math.sin(me.roll); return { ahead, right: side.map((v, i) => v * c - up[i] * n), above: up.map((v, i) => v * c + side[i] * n) }; };
+  let time = 0, bolt = [0, 0], nextBolt = 7, before = null, turn = 0, close = null;
+  const seen = { yaw: me.yaw, pitch: me.pitch, x: 0, y: 0 }; // where the picture looks: turned by whole dots only, so that the pattern can turn with it
+  const frameOf = ({ yaw, pitch } = me) => { const ahead = facing(yaw, pitch), side = [Math.cos(yaw), 0, Math.sin(yaw)], up = [side[1] * ahead[2] - side[2] * ahead[1], side[2] * ahead[0] - side[0] * ahead[2], side[0] * ahead[1] - side[1] * ahead[0]], c = Math.cos(me.roll), n = Math.sin(me.roll); return { ahead, right: side.map((v, i) => v * c - up[i] * n), above: up.map((v, i) => v * c + side[i] * n) }; };
+  let wide_ = Math.PI; // half of what you see from left to right, on the map
+  const off_ = (angle) => Math.max(0, Math.abs(((angle - seen.yaw) % TAU + TAU + Math.PI) % TAU - Math.PI) - wide_); // how far outside the picture a direction is
+  const cover = (grid, x, z, step) => { // the tiles of a grid that can be seen
+    gl.bindVertexArray(grid.vao); const r = TILE * step * 0.71; let from = 0, count = 0;
+    for (const [u, v, start, n] of grid.tiles) {
+      const dx = x + u * step - me.x, dz = z + v * step - me.z, d = Math.hypot(dx, dz);
+      if (d > r + 1 && off_(Math.atan2(dx, -dz)) > Math.asin(r / d)) continue;
+      if (start !== from + count) { if (count) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, from * 4); from = start; count = 0; }
+      count += n;
+    }
+    if (count) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, from * 4);
+  };
+  const scatter = (across, apart, corners) => { // the same for grass and stones, by the cell
+    const h = across / 2, [n, e, s, w] = [0, 1, 2, 3].map((k) => Math.min(h, Math.ceil(h * Math.max(0, Math.cos(off_(k * Math.PI / 2)))) + 2)), cols = Math.min(h - 1, e) + w + 1, rows = Math.min(h - 1, s) + n + 1;
+    set({ across, apart, part: [-w, -n, cols] }); gl.drawArraysInstanced(gl.TRIANGLES, 0, corners, cols * rows);
+  };
   const card = (kind, place, wide, tall, more) => { set({ kind, place, wide, tall, chosen: 0, ...more }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
   const draw = () => {
-    const { ahead, right, above } = frameOf(), t = 1 / Math.tan(view_ / 2), a = W / Hh, swing = calm.matches ? 0 : me.bob;
+    const t = 1 / Math.tan(view_ / 2), a = W / Hh, up = Hh * t / 2, side_ = up * Math.cos(seen.pitch), dx = Math.round((me.yaw - seen.yaw) * side_), dy = Math.round((me.pitch - seen.pitch) * up);
+    seen.yaw += dx / side_; seen.pitch += dy / up; seen.x += dx; seen.y += dy;
+    const { ahead, right, above } = frameOf(seen), [fx, fz] = [Math.sin(seen.yaw), -Math.cos(seen.yaw)];
+    wide_ = Math.max(...[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([i, j]) => { const [x, , z] = ahead.map((v, k) => v + right[k] * i * a / t + above[k] * j / t), on = x * fx + z * fz; return on > 0.05 ? Math.abs(Math.atan2(z * fx - x * fz, on)) : Math.PI; })); // by the corners of the picture
+    const swing = calm.matches ? 0 : me.bob;
     const eye = [me.x + right[0] * Math.sin(me.stride * Math.PI) * 0.025 * swing, me.y + 1.68 + Math.abs(Math.sin(me.stride * Math.PI)) * 0.06 * swing, me.z + right[2] * Math.sin(me.stride * Math.PI) * 0.025 * swing];
     const zf = 45000, zn = 0.25, dot = (v) => v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2], m = (zf + zn) / (zf - zn), q = 2 * zf * zn / (zf - zn);
     shared.camera = [0, 1, 2].flatMap((i) => [right[i] * t / a, above[i] * t, ahead[i] * m, ahead[i]]).concat([-dot(right) * t / a, -dot(above) * t, -dot(ahead) * m - q, -dot(ahead)]);
     const flicker = 0.62 + 0.05 * Math.sin(time * 7.1) + 0.04 * Math.sin(time * 11.7) + warm * 0.6;
-    const close = path.map(([x, z], i) => [Math.hypot(x - me.x, z - me.z), i]).filter(([, i]) => i < path.length - 1).sort((x, y) => x[0] - y[0]).slice(0, 24);
+    if (!close || Math.hypot(me.x - close.x, me.z - close.z) > 0.5) { // the trail around you, looked up again after half a metre
+      const by = path.slice(0, -1).map(([x, z], i) => [Math.hypot(x - me.x, z - me.z), i]).sort((x, y) => x[0] - y[0]).slice(0, 24);
+      close = { x: me.x, z: me.z, first: by[0][1], trail: by.flatMap(([, i]) => [...path[i], ...path[i + 1]]) };
+    }
     Object.assign(shared, {
       eye, time, day, night, ahead, gaze: ahead, bolt, right: right.map((v) => v * a / t), above: above.map((v) => v / t), sun: [Math.cos(sun.el) * sun.x, Math.sin(sun.el), Math.cos(sun.el) * sun.z],
-      fire: [FIRE[0], FIRE[1] + 0.5, FIRE[2], flicker * (1 - 0.45 * day)], camp: [TENT[0], TENT[1] + 0.5, TENT[2], (evening ? 0.8 : 0.55) * (1 - 0.6 * day)], trail: close.flatMap(([, i]) => [...path[i], ...path[i + 1]]), shift: [Math.round(me.yaw * Hh * t / 2) & 7, Math.round(me.pitch * Hh * t / 2) & 7],
+      fire: [FIRE[0], FIRE[1] + 0.5, FIRE[2], flicker * (1 - 0.45 * day)], camp: [TENT[0], TENT[1] + 0.5, TENT[2], (evening ? 0.8 : 0.55) * (1 - 0.6 * day)], trail: close.trail, shift: [seen.x, seen.y],
     });
-    if (relief.rows) { const x = Math.round(along[close[0][1]] / far * (relief.rows.length - 1)); dotAt.style.transform = `translate(${x}px, ${relief.rows[x]}px)`; }
+    if (relief.rows) { const x = Math.round(along[close.first] / far * (relief.rows.length - 1)); dotAt.style.transform = `translate(${x}px, ${relief.rows[x]}px)`; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.viewport(0, 0, W, Hh); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
     use('land');
-    const piece = (grid, x, z, step, across, hole) => { set({ patch_: [x, z, step, 0], across, hole }); gl.bindVertexArray(grid.vao); gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0); };
+    const piece = (grid, x, z, step, across, hole) => { set({ patch_: [x, z, step, 0], across, hole }); cover(grid, x, z, step); };
     const half = (NEAR - 1) / 2, snap = (v, s) => Math.round(v / s) * s, [x1, z1, x2, z2] = [snap(me.x, 3), snap(me.z, 3), snap(me.x, 18), snap(me.z, 18)];
     piece(near, x1 - half * 1.5, z1 - half * 1.5, 1.5, NEAR, [0, 0, 0]);
     piece(near, x2 - half * 9, z2 - half * 9, 9, NEAR, [x1, z1, half * 1.5 - 10]);
     piece(all, -SHELTER[0] * cell, -SHELTER[1] * cell, cell, gw, [x2, z2, half * 9 - 34]);
-    use('peaks'); gl.bindVertexArray(around.vao); gl.drawElements(gl.TRIANGLES, around.count, gl.UNSIGNED_INT, 0);
+    use('peaks'); cover(around, WX, WZ, wcell);
     gl.bindVertexArray(empty);
     use('water'); gl.bindVertexArray(pond); gl.drawArrays(gl.TRIANGLES, 0, ponds.length / 3); gl.bindVertexArray(empty);
-    use('rocks'); set({ across: 64, apart: 2.6 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, 64 * 64);
-    const blades = touch ? 84 : 150; if (!flight || me.y - heightAt(me.x, me.z) < 24) { use('grass'); set({ across: blades, apart: 0.4 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, blades * blades); }
+    use('rocks'); scatter(64, 2.6, 24);
+    if (!flight || me.y - heightAt(me.x, me.z) < 24) { use('grass'); scatter(touch ? 84 : 150, 0.4, 24); }
     use('things'); gl.bindVertexArray(things.id); gl.drawArrays(gl.TRIANGLES, 0, things.count);
     const now_ = kit(), away = (o) => Math.hypot(o.x - me.x, o.z - me.z); // whatever moves is put together again for every picture
     for (const m of marmots) if (m.sunk < 1 && !evening && away(m) < 70) marmot(now_, m);
@@ -843,7 +891,7 @@
     use('card');
     const flat = [right[0], 0, right[2]], scaled = (v, s) => v.map((c) => c * s);
     for (const p of planes) {
-      const d = 14000, dir = facing(p.az, p.el), side = [Math.cos(p.az) * p.way, 0, Math.sin(p.az) * p.way], at = eye.map((c, i) => c + dir[i] * d), px = 2 * d / t / Hh * (coarse > 1 ? 1.4 : 2.2), long = p.long * d;
+      const d = 14000, dir = facing(p.az, p.el), side = [Math.cos(p.az) * p.way, 0, Math.sin(p.az) * p.way], at = eye.map((c, i) => c + dir[i] * d), px = 2 * d / t / Hh * (coarse > 1.4 ? 1.4 : 2.2), long = p.long * d;
       card(3, at.map((c, i) => c - side[i] * (long / 2 + px * 5) - (i === 1 ? px * 1.7 : 0)), scaled(side, -long), [0, px * 4.4, 0], { chosen: p === chosen ? 1 : 0 });
       card(2, at.map((c, i) => c - (i === 1 ? px * 2.5 : 0)), scaled(side, px * 9), [0, px * 5, 0], { chosen: p === chosen ? 1 : 0, seed: p.long * 37 });
     }
@@ -862,14 +910,16 @@
       if (!left) card(5, [at[0], at[1] + size * 1.5, at[2]], scaled(flat, Math.max(0.03, far * 0.0028)), [0, 5 + far * 0.05, 0]);
       card(4, at, scaled(flat, size * Math.max(0.35, Math.abs(Math.cos(page.age * 1.7 * Math.min(1, left * 3))))), [0, size * 1.3, 0]);
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.disable(gl.DEPTH_TEST); use('dots'); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.DEPTH_TEST); turn ^= 1; gl.bindFramebuffer(gl.FRAMEBUFFER, steady[turn]); use('steady'); set({ past: 7 - turn, before: before ?? shared.camera, keep: fresh ? 0 : 0.8 }); gl.drawArrays(gl.TRIANGLES, 0, 3); before = shared.camera; fresh = false;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); use('dots'); set({ picture: 6 + turn }); gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
-  let last = null, frame = null, slow = 0;
+  let last = null, frame = null, drawn = 0, pose = 0, rest = 0, pace = 16, tried = 0;
   const loop = (now) => {
     frame = null;
     if (document.hidden || gl.isContextLost()) { last = null; return; }
     const gap = last === null ? 0 : now - last, dt = Math.min(0.05, gap / 1000); last = now;
+    if (devicePixelRatio !== ratio) measure(); // on another screen
     const moving = move(dt);
     if (!calm.matches) {
       time += dt; clock = time;
@@ -878,14 +928,21 @@
       if (time > nextBolt + 2) { bolt = [0, (Math.random() - 0.5) * 0.5]; nextBolt = time + 11 + Math.random() * 14; }
       const glow = time - nextBolt; if (glow > 0 && glow - dt <= 0 && !evening) puff(5, 5, 90, 0.35, 'lowpass');
       bolt[0] = glow > 0 ? Math.sin(glow / 2 * Math.PI) ** 2 : 0;
-      if (row >= gh + wh) relight();
-      light(4);
+      follow();
     }
-    travel(dt); events(dt); roam(dt); draw();
+    travel(dt); events(dt); roam(dt);
+    const stands = me.x + me.y * 3 + me.z * 7 + me.yaw * 11 + me.pitch * 13 + me.roll * 17; // wind and fire alone are fine with every second picture
+    if (Math.abs(stands - pose) > 1e-4 || calm.matches || jump || stone || fresh || now - drawn > 30) { draw(); drawn = now; pose = stands; }
     // fewer, bigger dots if this machine can't keep up
     slow = gap > 24 && gap < 200 ? slow + 1 : Math.max(0, slow - 0.5);
-    if (slow > 45 && coarse < 2.5) { coarse += 0.5; slow = 0; measure(); }
-    if (!calm.matches || moving || keys.size || stick.id !== null || look.id !== null || locked() || page?.state === 'falling' || jump || stone || waiting) frame = requestAnimationFrame(loop); else last = null;
+    if (gap < 200) pace += (gap - pace) * 0.1;
+    if (slow > 45 && !given) {
+      slow = 0;
+      if (extra && pace > tried * 0.9) { extra--; given = true; measure(); } // no faster for it, so it's not the dots: a power saver, say
+      else if (coarse + 1 / ratio <= 2.5) { extra++; tried = pace; heavy = view.clientWidth * view.clientHeight; measure(); }
+    }
+    rest = moving || keys.size || stick.id !== null || look.id !== null || locked() || page?.state === 'falling' || jump || stone || waiting ? 30 : rest - 1; // the blended picture needs a moment to settle
+    if (!calm.matches || rest > 0) frame = requestAnimationFrame(loop); else last = null;
   };
   const wake = () => { if (frame === null) frame = requestAnimationFrame(loop); };
 
