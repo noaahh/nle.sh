@@ -88,7 +88,7 @@ a {
 
 pre {
   color: var(--faint);
-  font-size: 11px;
+  font-size: 9.5px;
   line-height: 1.25;
   margin: 0;
   overflow-x: auto;
@@ -120,7 +120,7 @@ pre {
   position: absolute;
   top: 0;
   left: 0;
-  font-size: 11px;
+  font-size: 9.5px;
   display: none;
   pointer-events: none;
 }
@@ -157,7 +157,7 @@ figcaption {
 
 figcaption {
   color: var(--faint);
-  font-size: 10px;
+  font-size: 9px;
   margin-top: 0.5rem;
 }
 
@@ -170,15 +170,16 @@ figcaption {
 @media (min-width: 740px) {
   figure {
     display: grid;
-    grid-template-columns: auto minmax(0, 36ch);
-    column-gap: 5ch;
-    justify-content: center;
+    /* the outer tracks keep the terrain's width independent of the text */
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 36ch) minmax(0, 1fr);
     align-items: end;
+    box-sizing: border-box;
+    padding-inline: 2ch;
   }
 
   .terrain { grid-column: 1 / -1; }
 
-  .terrain + .profile { margin: 0; }
+  .terrain + .profile { grid-column: 2; margin: 0; }
 
-  figcaption { margin: 0; }
+  figcaption { grid-column: 3; margin: 0; padding-left: 5ch; }
 }
