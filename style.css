@@ -228,8 +228,29 @@ figcaption {
   position: relative;
   margin: 1.5rem -2.5ch 0;
   padding: 1.75rem 2.5ch;
-  background: var(--sheet);
-  outline: 1px solid color-mix(in srgb, var(--faint) 35%, transparent);
+  isolation: isolate;
+  /* fibres and dots are drawn by sheet.js */
+  --crease: transparent calc(50% - 1.5px), rgb(0 0 0 / 0.055) 50%, transparent calc(50% + 1.5px);
+  background:
+    linear-gradient(var(--crease)) 0 calc(100% / 3 - 1px) / 100% 6px no-repeat,
+    linear-gradient(var(--crease)) 0 calc(200% / 3 + 1px) / 100% 6px no-repeat,
+    var(--fold, none) 0 calc(100% / 3 - 8px) / var(--fold-size, auto) repeat-x,
+    var(--fold, none) 0 calc(200% / 3 + 8px) / var(--fold-size, auto) repeat-x,
+    var(--grain, none),
+    var(--sheet);
+  box-shadow: 0 0 0 0.5px rgb(40 30 10 / 0.16), 0 1px 2px rgb(40 30 10 / 0.1);
+}
+.sheet::before, .sheet::after { content: ""; position: absolute; pointer-events: none; transition: opacity 0.3s; }
+.sheet::before { /* the shadow below, with its corner */
+  inset: 100% -16px -16px 8px;
+  padding-right: 16px;
+  background:
+    var(--corner, none) 100% 0 / var(--corner-size, auto) no-repeat border-box,
+    var(--below, none) 0 0 / var(--below-size, auto) repeat-x content-box;
+}
+.sheet::after { /* and beside */
+  inset: 8px -16px 0 100%;
+  background: var(--beside, none) 0 0 / var(--beside-size, auto) repeat-y;
 }
 .sheet > h2:first-child { margin-top: 0; }
 .sheet p { margin: 0.2rem 0 0; }
@@ -238,8 +259,10 @@ figcaption {
 
 .sheet-canvas { position: absolute; max-width: none; cursor: grab; touch-action: pan-y; z-index: 1; }
 .sheet-canvas:active { cursor: grabbing; }
-.sheet.lifted { outline-color: transparent; background: none; }
+.sheet.lifted { background: none; box-shadow: none; transition: none; }
 .sheet.lifted > :not(canvas) { opacity: 0; }
+.sheet.lifted::before, .sheet.lifted::after { opacity: 0; transition: none; }
+body.cv { overflow-x: clip; }
 
 .sheet-hint { text-align: right; margin-right: -2.5ch; }
 .sheet-hint button {
@@ -260,7 +283,8 @@ summary::-webkit-details-marker { display: none; }
 .more { color: var(--red); text-decoration: underline; text-underline-offset: 2px; }
 
 @media print {
-  .sheet { margin: 0; padding: 0; outline: 0; }
+  .sheet { margin: 0; padding: 0; background: none; box-shadow: none; }
+  .sheet::before, .sheet::after { display: none; }
   .sheet-hint, .more, .sheet-canvas { display: none; }
   details::details-content { content-visibility: visible; height: auto; }
   :root { --paper: #fff; --sheet: #fff; --ink: #000; --faint: #555; --red: #000; }
