@@ -13,7 +13,7 @@ header a, main a { pointer-events: auto; }
 .below p { margin: 0.25rem 0 0; }
 .spotted { min-height: 1.6em; }
 .below .credit { color: var(--faint); }
-.sound { padding: 0; border: 0; background: none; font: inherit; color: var(--red); text-shadow: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+:is(.sound, .lamp button) { padding: 0; border: 0; background: none; font: inherit; color: var(--red); text-shadow: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 /* the walk as a small elevation profile: click to go there */
 .relief { position: relative; pointer-events: auto; cursor: pointer; touch-action: none; margin-bottom: 0.5rem; }
 .relief canvas { display: block; width: 100%; height: 52px; image-rendering: pixelated; }

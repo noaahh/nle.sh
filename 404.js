@@ -13,7 +13,7 @@
 
   const TAU = 2 * Math.PI, TALL = 1.2, SHELTER = [313.15, 89.66]; // heights are drawn a little taller than they are
   const DAWN = Date.UTC(2026, 7, 2, 3, 56), MORNING = 100 * 60, HURRY = 20; // an August day, twenty times as fast
-  const DUSK = Date.UTC(2026, 7, 1, 19, 32), EVENING = 75 * 60; // the evening before, if you sleep in the tent: 21:32, blue, one light on
+  const DUSK = Date.UTC(2026, 7, 1, 19, 32), EVENING = 100 * 60; // the evening before, if you sleep in the tent: 21:32, blue, one light on. Later on, night
   const FLIGHTS = [
     ['A319', 'Madrid', 'Lunch there is at three.'],
     ['A320', 'Lisbon', 'Window seats on the left get the Alps.'],
@@ -67,7 +67,7 @@
   /* ---------- shaders ---------- */
   const COMMON = `#version 300 es
   precision highp float; precision highp int; precision highp sampler2D;
-  uniform mat4 camera; uniform vec3 eye; uniform float time, dark, day, dusk; uniform vec3 sun; uniform vec4 fire, camp;
+  uniform mat4 camera; uniform vec3 eye; uniform float time, dark, day, dusk, night, torch; uniform vec3 sun, gaze; uniform vec4 fire, camp;
   uniform sampler2D heights, ground, peaks, peakGround; uniform vec4 trail[24];
   uniform vec3 forest, meadow, rock, summit, ink, faint, red, lamp, lake;
   const vec2 HOME = vec2(${SHELTER}); const float CELL = ${cell.toFixed(4)}; const ivec2 SIZE = ivec2(${gw}, ${gh});
@@ -91,11 +91,12 @@
   out vec4 dots;
   vec4 shade(vec3 at, vec3 colour, float light) {
     float far = distance(at, eye), glow = fire.w * 1.5 / (1. + pow(distance(at, fire.xyz) / 3.2, 2.)) + camp.w / (1. + pow(distance(at, camp.xyz) / 2.2, 2.));
-    light = clamp(light, 0., 1.);
+    float beam = torch * smoothstep(.87, .985, dot(normalize(at - eye), gaze)) / (1. + pow(far / 16., 2.)); // the headlamp
+    light = clamp(clamp(light, 0., 1.) * (1. - .62 * night) + beam * (.55 + .6 * light), 0., 1.); colour = mix(colour, vec3(1., .95, .82), beam * .35);
     float many = dark > .5 ? .05 + .95 * light : 1. - .92 * light;
     vec2 rim = min(at.xz - WIDE.xy, WIDE.xy + vec2(SPAN - 1) * WIDE.z - at.xz);
     many *= smoothstep(0., 3500., min(rim.x, rim.y)) * (1. - .5 * smoothstep(300., 18000., far));
-    colour = mix(colour, vec3(.5, .52, .86), dusk * (.12 + .4 * smoothstep(300., 7000., far)));
+    colour = mix(colour, vec3(.5, .52, .86), dusk * (.12 + .4 * smoothstep(300., 7000., far)) * (1. - beam));
     glow = clamp(glow, 0., 1.) * (.45 + .55 * clamp(light * 1.6, 0., 1.));
     return vec4(mix(colour, lamp, clamp(glow * 1.7, 0., 1.)), clamp(max(many, glow * .9), 0., 1.));
   }`;
@@ -115,11 +116,12 @@
     vec3 colour = mix(mix(rock, summit, smoothstep(2350., 2700., high)), mix(forest, meadow, noise(at.xz * .035) * .7 + .3 * noise(at.xz * .6)), green);
     float loose = scree(at.xz); colour = mix(colour, mix(rock, summit, noise(at.xz * 1.7)), loose * .8);
     float light = g.x + (noise(at.xz * .045) - .5) * .16 + near * ((noise(at.xz * 1.3) - .5) * .22 + (noise(at.xz * 7.) - .5) * .2);
-    if (far < 260.) { float worn = 1. - smoothstep(.3, .8, offTrail(at.xz) + (noise(at.xz * 2.1) - .5) * .5); colour = mix(colour, summit, worn); light += worn * .3; }
-    dots = shade(at, colour, light);
+    float mark = 0.; if (far < 260.) { float off = offTrail(at.xz), worn = 1. - smoothstep(.3, .8, off + (noise(at.xz * 2.1) - .5) * .5); colour = mix(colour, summit, worn); light += worn * .3;
+      float wide = max(.05, far * .0016); mark = (1. - smoothstep(wide * .8, wide * 1.2, off + (noise(at.xz * 9.) - .5) * .03)) * (1. - smoothstep(170., 230., far)); }
+    dots = shade(at, colour, light); dots = mix(dots, vec4(red, .95), mark); // the line on the map, up close
     // fog left over in the valleys
     float fog = (1. - smoothstep(1350., 1750., high + 260. * (noise(at.xz * .0016 + time * .004) - .5))) * smoothstep(900., 2600., far);
-    dots = mix(dots, vec4(mix(lake, summit, .55 + .3 * day), dark > .5 ? .26 + .3 * day : .12), fog);
+    dots = mix(dots, vec4(mix(lake, summit, .55 + .3 * day), dark > .5 ? .26 + .3 * day - .13 * night : .12 + .2 * night), fog);
   }`;
   const GRASS_V = COMMON + `
   uniform int across; uniform float apart; out vec3 at; out vec3 tint; out float light;
@@ -175,15 +177,24 @@
     float glow = dawn * exp(-pow(max(el, 0.) / .2, 2.)) * (.25 + .75 * exp(-pow(off / .95, 2.)));
     vec3 blue = mix(mix(lake, vec3(.545, .494, .784), .3 + .3 * dawn), vec3(.27, .4, .86), dusk * .85), warm = mix(lamp, red, smoothstep(.02, .17, el));
     float many = (dark > .5 ? .16 : .1) + (dark > .5 ? .05 : .04) * smoothstep(.0, 1., el) + .06 * day + dusk * mix(.1, .3, smoothstep(-.24, -.08, low)) * (1. - .45 * smoothstep(.1, 1.1, el));
+    many = mix(many, dark > .5 ? .075 : .5, night); blue = mix(blue, dark > .5 ? vec3(.24, .3, .6) : vec3(.17, .21, .42), night * .85);
     dots = vec4(mix(blue, warm, clamp(glow * 2.6, 0., 1.)), many + glow * (dark > .5 ? .55 : .42));
     float disc = acos(clamp(dot(d, sun), -1., 1.)); dots = mix(dots, vec4(lamp, .95), smoothstep(.026, .022, disc)); dots.a += .3 * exp(-pow(disc / .09, 2.)) * smoothstep(-.03, .02, low);
-    vec2 cellAt = vec2(az * cos(el), el) * 150., id = floor(cellAt); // stars
-    if (hash(id) > .985 && length(fract(cellAt) - .5) < .17 && el > .0) dots = mix(dots, vec4(ink, (dark > .5 ? 1. : .5) * (.55 + .45 * sin(time * .7 + hash(id + 3.) * 40.))), 1. - smoothstep(-.09, .02, low));
+    vec3 cellAt = d * 150., box = floor(cellAt); vec2 id = box.xy + box.z * vec2(17.3, 41.7); // stars
+    if (hash(id) > .985 && length(fract(cellAt) - .5) < .24 && el > .0) dots = mix(dots, vec4(ink, (dark > .5 ? 1. : .5 * (1. - night)) * (.55 + .45 * sin(time * .7 + hash(id + 3.) * 40.))), 1. - smoothstep(-.09, .02, low));
+    if (night > 0. && el > 0.) { // the Milky Way, from the south over your head to the north east. On paper the stars are left blank
+      float b = dot(d, vec3(-.883, .342, -.321)), a = dot(d, vec3(-.27, 0., .96)); vec2 w = vec2(a * 5., b * 9.);
+      float body = exp(-pow(b / .2, 2.)) * (.3 + .55 * noise(w) + .45 * noise(w * 3.1 + 5.)), rift = exp(-pow((b - .02 + .12 * (noise(w * .8 + 9.) - .5)) / .055, 2.)) * smoothstep(.25, .7, noise(w * 1.7 + 2.));
+      float milk = clamp(body * (1. - .8 * rift), 0., 1.) * night * smoothstep(0., .3, el);
+      dots = vec4(mix(dots.rgb, dark > .5 ? vec3(.74, .73, .9) : dots.rgb, milk * .8), dots.a + (dark > .5 ? .3 : -.34) * milk);
+      vec3 fine = d * 190., b3 = floor(fine); vec2 star = b3.xy + b3.z * vec2(23.1, 57.9); float h = hash(star + 40.);
+      if (h > mix(.988, .945, milk) && length(fract(fine) - .5) < .32) dots = mix(dots, vec4(mix(ink, vec3(.75, .82, 1.), hash(star + 7.) * .6), dark > .5 ? .5 + .5 * hash(star + 9.) : 0.), night);
+    }
     if (dusk > .5 && el > 0. && el < .34) { // what is left of the storm: a few clouds caught on the peaks
       vec2 q = vec2(az + time * .0006, el * 1.7); q = mat2(.88, .47, -.47, .88) * (q + .035 * vec2(noise(q * 24.), noise(q * 24. + 9.)));
       float mass = noise(vec2(az * 5. + time * .004, 2.)) * .45 + noise(q * 15.) * .28 + noise(q * 37.) * .17 + noise(q * 83.) * .1;
       float body = smoothstep(.5, .66, mass + .12 - abs(el - .15) * 2.6) * smoothstep(1.4, 1.9, az) * smoothstep(3.6, 3.1, az);
-      dots = mix(dots, vec4(mix(vec3(.62, .6, .9), vec3(.97, .86, .93), smoothstep(.1, .2, el + mass * .06)), (dark > .5 ? .5 + .45 * mass : .16) * mix(.6, 1., smoothstep(-.24, -.08, low))), body * .9);
+      dots = mix(dots, vec4(mix(vec3(.62, .6, .9), vec3(.97, .86, .93), smoothstep(.1, .2, el + mass * .06)), (dark > .5 ? .5 + .45 * mass : .16) * mix(.6, 1., smoothstep(-.24, -.08, low))), body * .9 * (1. - .65 * night));
     }
     // the storm, on its way out in the north east
     float u = az - .42 + time * .0004, edge = (1. - smoothstep(.3, .62, abs(u))) * (1. - dusk);
@@ -211,9 +222,9 @@
     float high = at.y / ${TALL.toFixed(2)} + ${lo.toFixed(1)}, rough = noise(at.xz * .006) * .6 + noise(at.xz * .02) * .4, far = distance(at, eye);
     vec3 colour = mix(mix(forest, meadow, smoothstep(1300., 2100., high)), mix(rock, summit, .35), max(smoothstep(2150., 2550., high), 1. - smoothstep(.6, .8, flat_)));
     float snow = smoothstep(2750., 3150., high + (rough - .5) * 700.) * smoothstep(.46, .66, flat_ + (rough - .5) * .25);
-    dots = shade(at, mix(colour, vec3(.9, .93, 1.), snow), g.x * (.8 + .4 * rough) + snow * (.3 + .2 * day + .2 * dusk));
+    dots = shade(at, mix(colour, vec3(.9, .93, 1.), snow), g.x * (.8 + .4 * rough) + snow * (.3 + .2 * day + .2 * dusk - .12 * night));
     float fog = 1. - smoothstep(1250., 1700., high + 300. * (noise(at.xz * .0011 + time * .004) - .5));
-    dots = mix(dots, vec4(mix(lake, summit, .55 + .3 * day), dark > .5 ? .26 + .3 * day : .12), fog * smoothstep(900., 2600., far));
+    dots = mix(dots, vec4(mix(lake, summit, .55 + .3 * day), dark > .5 ? .26 + .3 * day - .13 * night : .12 + .2 * night), fog * smoothstep(900., 2600., far));
   }`;
   // still water: the sky and the mountains upside down
   const WATER_V = COMMON + `layout(location = 0) in vec3 p; out vec3 at; void main() { at = p; gl_Position = camera * vec4(at, 1.); }`;
@@ -242,10 +253,10 @@
       dots = mix(dots, dark > .5 ? vec4(summit, .95) : vec4(lake * .55, .95), clamp(wave * rings[i].w * (1. - age / 6.), 0., 1.));
     }
   }`;
-  // everything that always faces you: 0 flames, 1 smoke, 2 plane, 3 trail, 4 the page, 5 the thread above it, 6 a light far away
+  // everything that always faces you: 0 flames, 1 smoke, 2 plane, 3 trail, 4 the page, 5 the thread above it, 6 a light far away, 7 a shooting star
   const CARD_V = COMMON + `uniform vec3 place, wide, tall; out vec2 uv; void main() { uv = vec2(gl_VertexID & 1, gl_VertexID >> 1); gl_Position = camera * vec4(place + wide * (uv.x - .5) + tall * uv.y, 1.); }`;
   const CARD_F = COMMON + `
-  uniform int kind; uniform float chosen; in vec2 uv; out vec4 dots;
+  uniform int kind; uniform float chosen, seed; in vec2 uv; out vec4 dots;
   const int PLANE[5] = int[5](24, 508, 511, 3, 1); // rows from below, nine dots wide
   void main() {
     float x = uv.x * 2. - 1.;
@@ -256,16 +267,23 @@
       float c = sin(uv.y * 5. - time * .5) * .22 * uv.y, n = noise(vec2(x * 3., uv.y * 8. - time * .5)); float t = (1. - uv.y) * smoothstep(.12 + uv.y * .7, 0., abs(x - c)) * n * .75;
       if (t < hash(floor(gl_FragCoord.xy)) * .6 + .03) discard; dots = vec4(faint, .8);
     } else if (kind == 2) {
+      if (night > .5) { // at night only its lights
+        vec2 q = uv * vec2(9, 5); float on = fract(time * .75 + seed); bool strobe = on < .07 || (on > .14 && on < .2);
+        if (length(q - vec2(4.5, 2.5)) < (strobe ? 1.5 : .75)) { dots = vec4(mix(dark > .5 ? vec3(1.) : ink, red, chosen), 1.); return; }
+        if (length(q - vec2(1., 2.5)) < .6) { dots = vec4(red, 1.); return; } if (length(q - vec2(8., 2.5)) < .6) { dots = vec4(.35, .75, .45, 1.); return; } discard;
+      }
       ivec2 p = ivec2(uv * vec2(9, 5)); if ((PLANE[p.y] >> p.x & 1) == 0) discard; dots = vec4(mix(ink, red, chosen), 1.);
     } else if (kind == 3) {
-      float t = uv.x, w = .12 + .8 * t, y = abs(uv.y * 2. - 1. + sin(t * 9.) * .15 * t); if (y > w || (1. - t) * (1. - y / w * .6) < hash(floor(gl_FragCoord.xy)) + .05) discard; dots = vec4(mix(dark > .5 ? summit : faint, red, chosen), .85);
+      float t = uv.x, w = .12 + .8 * t, y = abs(uv.y * 2. - 1. + sin(t * 9.) * .15 * t); if (y > w || (1. - .8 * night) * (1. - t) * (1. - y / w * .6) < hash(floor(gl_FragCoord.xy)) + .05) discard; dots = vec4(mix(dark > .5 ? summit : faint, red, chosen), .85);
     } else if (kind == 4) {
       vec2 p = uv * vec2(14, 18); bool fold = p.x > 9. && p.y > 13. && p.x + p.y > 27.; if (fold) discard;
       bool line = min(p.x, 14. - p.x) < 1. || min(p.y, 18. - p.y) < 1.; dots = line ? vec4(vec3(.06), 1.) : vec4(vec3(1.), 1.);
+    } else if (kind == 7) { if (abs(uv.y - .5) > .1 + .4 * uv.x || uv.x * chosen < hash(floor(gl_FragCoord.xy))) discard; dots = dark > .5 ? vec4(1., .98, .9, 1.) : vec4(0.);
     } else if (kind == 6) { float d = length(uv * 2. - 1.); if (d > 1. || (1. - d) * 1.3 < hash(floor(gl_FragCoord.xy))) discard; dots = vec4(lamp, 1.);
     } else { if (fract(uv.y * 30. - time * .3) > .4) discard; dots = vec4(red, .9); }
   }`;
-  const LINE_V = COMMON + `layout(location = 0) in vec3 p; out float far; void main() { far = distance(p, eye); gl_Position = camera * vec4(p, 1.); gl_Position.z -= .0006 * gl_Position.w; }`;
+  // drawn a little nearer than it is, so the ground doesn't swallow it, but never so much that it shows through a mountain
+  const LINE_V = COMMON + `layout(location = 0) in vec3 p; out float far; void main() { far = distance(p, eye); vec3 q = p - vec3(0, 1.7 * (1. - smoothstep(120., 500., far)), 0); gl_Position = camera * vec4(q + (eye - q) / far * min(far * .005 + far * far * 2.5e-7, 45.), 1.); }`;
   const LINE_F = COMMON + `in float far; out vec4 dots; void main() { if (far < 130.) discard; dots = vec4(red, 1.); }`;
   const DOTS_F = `#version 300 es
   precision highp float; uniform sampler2D picture, depth; uniform vec3 paper, ink; uniform vec2 shift; uniform float dark, below, veil; out vec4 colour;
@@ -318,8 +336,8 @@
   texture(4, gl.R32F, ww, wh, gl.RED, gl.FLOAT, WIDE, gl.NEAREST);
 
   /* ---------- light, by the same rules as the homepage, a few rows at a time ---------- */
-  let sun, day, clock = 0, row = 0, evening = false, since = 0;
-  const position = () => { const gone = (clock - since) * HURRY; sun = sunAt(evening ? DUSK + (calm.matches ? 0 : Math.min(EVENING, gone)) * 1000 : DAWN + (calm.matches ? 50 * 60 : Math.min(MORNING, gone)) * 1000); const t = Math.max(0, Math.min(1, (sun.el + 0.1) / 0.17)); day = t * t * (3 - 2 * t); };
+  let sun, day, night = 0, clock = 0, row = 0, evening = false, since = 0;
+  const position = () => { const gone = (clock - since) * HURRY * (evening ? 1.5 : 1); sun = sunAt(evening ? DUSK + (calm.matches ? 0 : Math.min(EVENING, gone)) * 1000 : DAWN + (calm.matches ? 50 * 60 : Math.min(MORNING, gone)) * 1000); const t = Math.max(0, Math.min(1, (sun.el + 0.1) / 0.17)); day = t * t * (3 - 2 * t); const n = evening ? Math.max(0, Math.min(1, (-sun.el - 0.12) / 0.15)) : 0; night = n * n * (3 - 2 * n); };
   const maps = [{ H, w: gw, h: gh, cell, unit: 1 }, { H: WIDE, w: ww, h: wh, cell: wcell, unit: 5 }].map((m) => ({ ...m, lit: new Uint8Array(m.w * m.h * 4) }));
   const steepest = Math.max(hi, whi) - lo;
   const lightRow = ({ H: h, w, h: tall, cell: size, lit }, j) => {
@@ -344,7 +362,10 @@
   for (const m of maps) texture(m.unit, gl.RGBA8, m.w, m.h, gl.RGBA, gl.UNSIGNED_BYTE, m.lit, gl.LINEAR);
 
   const relight = () => { for (const m of maps) { gl.activeTexture(gl.TEXTURE0 + m.unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, m.w, m.h, gl.RGBA, gl.UNSIGNED_BYTE, m.lit); } row = 0; position(); };
-  const sleep = () => { evening = !evening; since = clock; row = 0; position(); light(gh + wh); relight(); shared.dusk = evening ? 1 : 0; };
+  const settle = () => { row = 0; position(); light(gh + wh); relight(); };
+  const sleep = () => { evening = !evening; since = clock; settle(); shared.dusk = evening ? 1 : 0; };
+  const sit = (minutes) => { since -= minutes * 60 / HURRY / (evening ? 1.5 : 1); settle(); };
+  const oClock = () => { const gone = (clock - since) * HURRY * (evening ? 1.5 : 1); return new Date((evening ? DUSK + Math.min(EVENING, gone) * 1000 : DAWN + Math.min(MORNING, gone) * 1000) + 72e5).toISOString().slice(11, 16); };
 
   /* ---------- shapes ---------- */
   const buffer = (type, values) => { const b = gl.createBuffer(); gl.bindBuffer(type, b); gl.bufferData(type, values, gl.STATIC_DRAW); return b; };
@@ -361,6 +382,7 @@
   const START = [-14.5, 8.5];
   let colour = {}, things;
   const BOOK = [-413.3 + 0.932 * 3.2 - 0.37 * 0.7, 0, -429.3 + 0.37 * 3.2 + 0.93 * 0.7]; BOOK[1] = heightAt(BOOK[0], BOOK[2]); // on the Faulhorn
+  const WING = [-407.6, 0, -430.2]; WING[1] = heightAt(WING[0], WING[2]); // beside the book, the way down
   const marmots = [[230, -7], [380, -55], [-271, -296]].map(([x, z]) => ({ x, z, y: heightAt(x, z), gone: false, sunk: 0 }));
   const kit = () => {
     const out = [], tri = (a, b, c, tint, glow = 0) => [a, b, c].forEach((p, i) => out.push(...p, ...colour[tint], glow[i] ?? glow));
@@ -389,6 +411,11 @@
     const t = Math.atan2(me.z - m.z, me.x - m.x), B = 1.6, p = (x, h, z) => [m.x + B * (x * Math.cos(t) - z * Math.sin(t)), m.y + B * (h - 0.62 * m.sunk), m.z + B * (x * Math.sin(t) + z * Math.cos(t))]; // larger than life, or nobody sees it
     limb(p(-0.02, 0, 0), p(0, 0.36, 0), [0.32, 0.304], 'fur'); limb(p(0.075, 0.05, 0), p(0.085, 0.32, 0), [0.208, 0.08], 'hide'); limb(p(-0.03, 0.42, 0), p(0.13, 0.41, 0), [0.224, 0.208], 'fur'); limb(p(0.13, 0.39, 0), p(0.17, 0.385, 0), [0.06, 0.05], 'black');
     limb(p(-0.08, 0.03, 0), p(-0.3, 0.05, 0.05), [0.112, 0.096], 'umber'); for (const s of [-1, 1]) { limb(p(0.06, 0.28, s * 0.07), p(0.15, 0.22, s * 0.04), [0.064, 0.064], 'umber'); limb(p(-0.01, 0.48, s * 0.055), p(-0.01, 0.52, s * 0.06), [0.048, 0.064], 'fur'); }
+  };
+  const glider = ({ quad, limb }, h) => { // the one above you, its lines, and your boots
+    const C = Math.cos(h), S = Math.sin(h), p = (r, u, f) => [me.x + C * r + S * f, me.y + 1.68 + u, me.z + S * r - C * f], cell_ = (i, f) => { const a = i * 0.15; return p(5.6 * Math.sin(a), 5.6 * Math.cos(a) - 0.4, f - i * i * 0.02); };
+    for (let i = -6; i < 6; i++) { quad(cell_(i, 2.3), cell_(i + 1, 2.3), cell_(i + 1, -0.1), cell_(i, -0.1), i % 2 ? 'white' : 'rot', 0.005); if (i % 2) for (const f of [2, 0.5]) limb(p(Math.sign(i + 0.5) * 0.44, 0.8, 0.6), cell_(i + 0.5, f), [0.014, 0.014], 'steel'); }
+    for (const s of [-1, 1]) { limb(p(s * 0.4, -0.5, 0.6), p(s * 0.44, 0.8, 0.6), [0.014, 0.014], 'navy'); limb(p(s * 0.13, -0.8, 0.1), p(s * 0.15, -0.88, 0.62), [0.14, 0.14], 'navy'); limb(p(s * 0.15, -0.85, 0.6), p(s * 0.15, -1.25, 0.78), [0.11, 0.11], 'navy'); limb(p(s * 0.15, -1.27, 0.7), p(s * 0.17, -1.2, 1), [0.12, 0.13], 'umber'); }
   };
   const build = () => {
     const { out, tri, quad, box, limb } = kit();
@@ -451,6 +478,10 @@
         quad(spot(x, y + 1), spot(e, y + 1), spot(e, y), spot(x, y), inks[v >> 5], -1); x = e; if (x >= W) { x = 0; y++; }
       }
     }
+    for (let i = -5; i <= 5; i++) { // a glider, laid out
+      const at = (k, f) => { const a = k * 0.8, x = WING[0] - 0.37 * a + 0.93 * (f - k * k * 0.05), z = WING[2] + 0.93 * a + 0.37 * (f - k * k * 0.05); return [x, heightAt(x, z) + (f > 0 ? 0.16 : 0.06), z]; };
+      limb(at(i, 0.9), at(i, -0.9), [0.84, 0.05], i % 2 ? 'white' : 'rot');
+    }
     for (const m of marmots) box([m.x, m.y - 0.12, m.z], m.x, [0.6, 0.17, 0.5], 'pole'); // earth around the burrow
     { // the summit book, in a tin on a post
       const [x, y, z] = BOOK, t = 1.95, p = (a, h, b) => [x + a * Math.cos(t) - b * Math.sin(t), y + h, z + a * Math.sin(t) + b * Math.cos(t)];
@@ -469,7 +500,7 @@
   const pond = gl.createVertexArray(); gl.bindVertexArray(pond); buffer(gl.ARRAY_BUFFER, new Float32Array(ponds)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 
   /* ---------- the picture ---------- */
-  const shared = { veil: 0, dusk: 0, rings: new Array(48).fill(0), heights: 0, ground: 1, picture: 2, depth: 3, peaks: 4, peakGround: 5 }, target = gl.createFramebuffer();
+  const shared = { veil: 0, dusk: 0, night: 0, torch: 0, rings: new Array(48).fill(0), heights: 0, ground: 1, picture: 2, depth: 3, peaks: 4, peakGround: 5 }, target = gl.createFramebuffer();
   let W, Hh, coarse = 1, textures = [], view_ = 1.05;
   const colours = () => {
     const cs = getComputedStyle(document.documentElement);
@@ -489,7 +520,7 @@
   };
 
   /* ---------- you ---------- */
-  const me = { x: START[0], z: START[1], y: 0, vx: 0, vz: 0, yaw: 1.5, pitch: 0, stride: 0, bob: 0 };
+  const me = { x: START[0], z: START[1], y: 0, vx: 0, vz: 0, yaw: 1.5, pitch: 0, roll: 0, stride: 0, bob: 0 };
   me.y = heightAt(me.x, me.z);
   const keys = new Set(), stick = { id: null, x: 0, y: 0, dx: 0, dy: 0 }, look = { id: null, x: 0, y: 0, moved: 0 };
   const facing = (yaw = me.yaw, pitch = me.pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
@@ -608,6 +639,9 @@
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(loud, t + Math.min(0.12, length * 0.06)); g.gain.exponentialRampToValueAtTime(0.0001, t + length);
     o.connect(f).connect(g).connect(p).connect(audio.destination); o.start(t); o.stop(t + length + 0.05);
   };
+  const lampBox = view.querySelector('.lamp'), lampButton = lampBox.querySelector('button');
+  const lampSwitch = (on = !shared.torch) => { shared.torch = on ? 1 : 0; lampButton.textContent = on ? 'headlamp on' : 'headlamp off'; lampButton.setAttribute('aria-pressed', !!on); puff(0, 0.03, 3500, 0.1, 'highpass'); wake(); };
+  lampButton.addEventListener('click', () => lampSwitch());
   const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven'];
   const PAGES = [
     'The summit book. Page one is a drawing of the view. It is mostly fog.',
@@ -616,18 +650,25 @@
     '"Third time up here. First time I have seen anything."',
     () => `The last entry has today's date: "Was looking for ${address()}. Found this instead."`,
   ];
-  let stone = null, ringAt = 0, leaf = 0, near_ = null, hint = '', waiting = false;
-  const HINTS = { tent: () => evening ? 'sleep until morning.' : 'lie down for a bit.', book: () => 'open the tin.', water: () => 'skip a stone.' };
+  let meteor = null, nextStar = 4, stone = null, ringAt = 0, leaf = 0, near_ = null, hint = '', waiting = false, brief = '';
+  const HINTS = { wing: () => 'fly down to the camp.', fire: () => 'sit down for a while.', tent: () => evening ? 'sleep until morning.' : 'lie down for a bit.', book: () => 'open the tin.', water: () => 'skip a stone.' };
   const within = (ray = facing()) => { // what you are standing at and looking at
     const at = (x, y, z, reach, wide) => { const d = [x - me.x, y - me.y - 1.68, z - me.z]; return Math.hypot(d[0], d[2]) < reach && (d[0] * ray[0] + d[1] * ray[1] + d[2] * ray[2]) / Math.hypot(...d) > Math.cos(wide); };
-    if (jump) return null;
+    if (jump || flight) return null;
     if (at(TENT[0], TENT[1] + 0.6, TENT[2], 4.6, 0.5)) return 'tent';
     if (at(BOOK[0], BOOK[1] + 1.1, BOOK[2], 2.4, 0.6)) return 'book';
+    if (at(WING[0], WING[1] + 0.3, WING[2], 4.6, 0.6)) return 'wing';
+    if (at(FIRE[0], FIRE[1] + 0.4, FIRE[2], 3.4, 0.5) && page?.state !== 'held') return 'fire';
     const l = Math.hypot(ray[0], ray[2]) || 1; return ray[1] < 0.15 && [2, 4, 6, 8].some((d) => wet(me.x + ray[0] / l * d, me.z + ray[2] / l * d)) ? 'water' : null;
   };
   const act = (ray) => {
     const what = within(ray);
-    if (what === 'tent') home = true, jump = { t: 0, slow: 2.2, to: PLACES[4].stand, then: () => { sleep(); say(evening ? 'You slept through the whole day. It\'s 21:32.' : 'Morning. The fire up at the shelter is still going.'); } };
+    if (what === 'tent') home = true, jump = { t: 0, slow: 2.2, to: PLACES[4].stand, then: () => { sleep(); say(brief = evening ? 'You slept through the whole day. It\'s 21:32.' : 'Morning. The fire up at the shelter is still going.'); } };
+    if (what === 'wing') {
+      if (calm.matches) jump = { t: 0, to: PLACES[4].stand, then: () => say(brief = 'Down, and your knees never noticed.') };
+      else { flight = { s: 0, v: 2, age: 0, h: null, face: 2.2, from: me.y, told: false }; puff(0, 1.2, 700, 0.12); say(brief = 'The glider knows the way. Just look around.'); }
+    }
+    if (what === 'fire') jump = { t: 0, slow: 1.4, to: [me.x, me.z, me.yaw], then: () => { const before = oClock(); sit(35); say(brief = before === oClock() ? (evening ? 'It does not get any darker than this.' : 'You could sit here all morning.') : `It's ${oClock()} now.`); } };
     if (what === 'book') { const p = PAGES[leaf++ % PAGES.length]; say(typeof p === 'function' ? p() : p); puff(0, 0.25, 3000, 0.05, 'highpass'); }
     if (what === 'water' && !stone) {
       const pace = 11 + Math.random() * 3, flat = Math.max(0, 1 - Math.abs(me.pitch + 0.08) * 2.2);
@@ -654,6 +695,9 @@
       if (!m.gone && d < 8) { m.gone = true; if (!evening) for (const w of [0, 0.32]) tone(3100, 2500, 0.2, 0.09, side, 'sine', 8000, w); } else if (m.gone && d > 34) m.gone = false;
       m.sunk = Math.max(0, Math.min(1, m.sunk + (m.gone ? dt * 3.5 : -dt * 0.8)));
     }
+    if (night > 0.45 && lampBox.hidden) { lampBox.hidden = false; say(brief = touch ? 'It is dark now. There is a headlamp in the line below.' : 'It is dark now. F for the headlamp.'); } else if (night < 0.1 && !lampBox.hidden) { lampSwitch(false); lampBox.hidden = true; }
+    if (night > 0.6 && !calm.matches) { if (!meteor && (nextStar -= dt) < 0) { meteor = { az: me.yaw + (Math.random() - 0.5) * 1.3, el: 0.38 + Math.random() * 0.3, way: Math.random() < 0.5 ? 1 : -1, steep: 0.25 + Math.random() * 0.5, t: 0 }; nextStar = 7 + Math.random() * 16; } if (meteor && (meteor.t += dt / 0.8) > 1) meteor = null; } else meteor = null;
+    if (brief && performance.now() - saidAt > 9000) { if (told === brief) say(''); brief = ''; }
     const what = within(); waiting = false;
     if (!what) { if (hint && told === hint) say(''); near_ = null; hint = ''; }
     else if (what !== near_ && !stone && performance.now() - saidAt > 3500) { near_ = what; say(hint = `${touch ? 'Tap' : 'Press E'} to ${HINTS[what]()}`); }
@@ -666,7 +710,8 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (MOVES[e.code]) { keys.add(MOVES[e.code]); if (e.code.startsWith('Arrow')) e.preventDefault(); wake(); }
     if (e.code === 'KeyM' && !e.repeat) noises();
-    if (e.code === 'KeyE' && !e.repeat) act(facing());
+    if (e.code === 'KeyE' && !e.repeat) { if (flight && !jump) jump = { t: 0, to: PLACES[4].stand }; else act(facing()); }
+    if (e.code === 'KeyF' && !e.repeat && !lampBox.hidden) lampSwitch();
     if (e.code === 'Enter' && e.target === document.body) spot(facing(), 0.3);
   });
   addEventListener('keyup', (e) => keys.delete(MOVES[e.code]));
@@ -696,7 +741,33 @@
   canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
   document.addEventListener('pointerlockchange', () => view.classList.toggle('inside', locked()));
 
+  /* ---------- the way down: from the Faulhorn over the shelter and the lake to the camp ---------- */
+  let flight = null;
+  const airway = (() => { // a point every four metres
+    const w = [[-405, -426], [-250, -370], [-20, -150], [300, -30], [640, -75], [900, 0], [1130, 40], [1310, 190], PLACES[4].stand.slice(0, 2)], out = [w[0]];
+    for (let i = 0; i < w.length - 1; i++) for (let k = 1; k <= 300; k++) {
+      const t = k / 300, [a, b, c, d] = [-1, 0, 1, 2].map((o) => w[Math.max(0, Math.min(w.length - 1, i + o))]), q = [0, 1].map((n) => b[n] + t * (c[n] - a[n] + t * (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n] + t * (3 * (b[n] - c[n]) + d[n] - a[n]))) / 2);
+      if (Math.hypot(q[0] - out.at(-1)[0], q[1] - out.at(-1)[1]) >= 4) out.push(q);
+    }
+    return out;
+  })();
+  const turnTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  const glide = (dt) => {
+    const f = flight, long = (airway.length - 2) * 4; f.age += dt; f.v += ((f.s > long - 170 ? 9 : 31) - f.v) * (1 - Math.exp(-dt * 0.55)); f.s += f.v * dt;
+    if (f.s >= long) { flight = null; me.roll = 0; me.vx = me.vz = 0; puff(0, 0.3, 500, 0.12); say(brief = 'Down, and your knees never noticed.'); return true; }
+    const k = Math.floor(f.s / 4), t = f.s / 4 - k, [a, b, c] = [airway[k], airway[k + 1], airway[Math.min(airway.length - 1, k + 6)]];
+    me.x = a[0] + (b[0] - a[0]) * t; me.z = a[1] + (b[1] - a[1]) * t;
+    const h = Math.atan2(c[0] - me.x, me.z - c[1]), turned = f.h === null ? 0 : turnTo(f.h, h) * (1 - Math.exp(-dt * 2)); f.h = f.h === null ? h : f.h + turned; me.yaw += turned;
+    if (f.face > 0) { me.yaw += turnTo(me.yaw, f.h) * Math.min(1, dt / f.face); f.face -= dt; } // look where you are going, at first
+    me.roll += (Math.max(-0.17, Math.min(0.17, turned / (dt || 1) * 1.6)) + 0.012 * Math.sin(f.age * 0.9) - me.roll) * (1 - Math.exp(-dt * 1.4));
+    const ground = heightAt(me.x, me.z), left = long - f.s, want = Math.max(f.from + (heightAt(...airway.at(-1)) - f.from) * f.s / long, ground + 16 * Math.min(1, f.s / 90) * Math.min(1, left / 220));
+    me.y = Math.max(ground, me.y + (want - me.y) * (1 - Math.exp(-dt * (left < 60 ? 3 : 0.9)))); me.bob = 0;
+    if (f.age > 14 && !f.told && !touch) { f.told = true; say(brief = 'Press E if you would rather be down already.'); }
+    return true;
+  };
+
   const move = (dt) => {
+    if (flight) { turnBy((keys.has('tr') - keys.has('tl')) * dt * 1.5, 0); return glide(dt); }
     turnBy((keys.has('tr') - keys.has('tl')) * dt * 1.5, 0);
     let f = keys.has('f') - keys.has('b') - stick.dy, s = keys.has('r') - keys.has('l') + stick.dx; const l = Math.max(1, Math.hypot(f, s)); f /= l; s /= l;
     const dir = [Math.sin(me.yaw) * f + Math.cos(me.yaw) * s, -Math.cos(me.yaw) * f + Math.sin(me.yaw) * s];
@@ -718,7 +789,7 @@
   const travel = (dt) => { // the picture dissolves, and comes back somewhere else
     if (!jump) return;
     const before = jump.t; jump.t += calm.matches ? 1 : dt / (jump.slow ?? 0.7);
-    if (before < 1 && jump.t >= 1) { [me.x, me.z, me.yaw] = jump.to; me.pitch = 0; me.vx = me.vz = 0; me.y = heightAt(me.x, me.z); if (!chosen && !page) { greeted = true; say(''); } jump.then?.(); }
+    if (before < 1 && jump.t >= 1) { [me.x, me.z, me.yaw] = jump.to; me.pitch = 0; me.vx = me.vz = me.roll = 0; flight = null; me.y = heightAt(me.x, me.z); if (!chosen && !page) { greeted = true; say(''); } jump.then?.(); }
     shared.veil = jump.t < 1 ? jump.t : Math.max(0, 2 - jump.t);
     if (jump.t >= 2) jump = null;
   };
@@ -730,12 +801,12 @@
     if (page?.state === 'held' && hearth < 2.8) { page.state = 'burnt'; warm = 1; puff(0, 1.6, 1400, 0.1); say('That helped. The coffee is still warm, too.'); }
     if (!basel && Math.hypot(me.x - SIGN[0], me.z - SIGN[1]) < 1.3 && (me.x - SIGN[0]) * -Math.sin(signTurn) + (me.z - SIGN[1]) * Math.cos(signTurn) > 0.3) { basel = true; say('Basel was here first.'); }
     if (!home && Math.hypot(me.x - TENT[0], me.z - TENT[2]) < 9) { home = true; say('Camp. The others are still asleep.'); }
-    if (sounds && audio.state === 'running') { sounds.wind.setTargetAtTime(0.035 + 0.02 * Math.sin(time * 0.23) + 0.01 * Math.sin(time * 0.71), audio.currentTime, 0.5); sounds.hearth.setTargetAtTime(0.05 / (1 + (hearth / 4) ** 2), audio.currentTime, 0.2); if (Math.random() < dt * 5) puff(0, 0.04, 2500, 0.12 / (1 + (hearth / 4) ** 2), 'highpass'); }
+    if (sounds && audio.state === 'running') { sounds.wind.setTargetAtTime((flight ? 0.11 : 0.035) + 0.02 * Math.sin(time * 0.23) + 0.01 * Math.sin(time * 0.71), audio.currentTime, 0.5); sounds.hearth.setTargetAtTime(0.05 / (1 + (hearth / 4) ** 2), audio.currentTime, 0.2); if (Math.random() < dt * 5) puff(0, 0.04, 2500, 0.12 / (1 + (hearth / 4) ** 2), 'highpass'); }
   };
 
   /* ---------- drawing ---------- */
   let time = 0, bolt = [0, 0], nextBolt = 7;
-  const frameOf = () => { const ahead = facing(), right = [Math.cos(me.yaw), 0, Math.sin(me.yaw)]; return { ahead, right, above: [right[1] * ahead[2] - right[2] * ahead[1], right[2] * ahead[0] - right[0] * ahead[2], right[0] * ahead[1] - right[1] * ahead[0]] }; };
+  const frameOf = () => { const ahead = facing(), side = [Math.cos(me.yaw), 0, Math.sin(me.yaw)], up = [side[1] * ahead[2] - side[2] * ahead[1], side[2] * ahead[0] - side[0] * ahead[2], side[0] * ahead[1] - side[1] * ahead[0]], c = Math.cos(me.roll), n = Math.sin(me.roll); return { ahead, right: side.map((v, i) => v * c - up[i] * n), above: up.map((v, i) => v * c + side[i] * n) }; };
   const card = (kind, place, wide, tall, more) => { set({ kind, place, wide, tall, chosen: 0, ...more }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
   const draw = () => {
     const { ahead, right, above } = frameOf(), t = 1 / Math.tan(view_ / 2), a = W / Hh, swing = calm.matches ? 0 : me.bob;
@@ -745,7 +816,7 @@
     const flicker = 0.62 + 0.05 * Math.sin(time * 7.1) + 0.04 * Math.sin(time * 11.7) + warm * 0.6;
     const close = path.map(([x, z], i) => [Math.hypot(x - me.x, z - me.z), i]).filter(([, i]) => i < path.length - 1).sort((x, y) => x[0] - y[0]).slice(0, 24);
     Object.assign(shared, {
-      eye, time, day, ahead, bolt, right: right.map((v) => v * a / t), above: above.map((v) => v / t), sun: [Math.cos(sun.el) * sun.x, Math.sin(sun.el), Math.cos(sun.el) * sun.z],
+      eye, time, day, night, ahead, gaze: ahead, bolt, right: right.map((v) => v * a / t), above: above.map((v) => v / t), sun: [Math.cos(sun.el) * sun.x, Math.sin(sun.el), Math.cos(sun.el) * sun.z],
       fire: [FIRE[0], FIRE[1] + 0.5, FIRE[2], flicker * (1 - 0.45 * day)], camp: [TENT[0], TENT[1] + 0.5, TENT[2], (evening ? 0.8 : 0.55) * (1 - 0.6 * day)], trail: close.flatMap(([, i]) => [...path[i], ...path[i + 1]]), shift: [Math.round(me.yaw * Hh * t / 2) & 7, Math.round(me.pitch * Hh * t / 2) & 7],
     });
     if (relief.rows) { const x = Math.round(along[close[0][1]] / far * (relief.rows.length - 1)); dotAt.style.transform = `translate(${x}px, ${relief.rows[x]}px)`; }
@@ -760,10 +831,11 @@
     gl.bindVertexArray(empty);
     use('water'); gl.bindVertexArray(pond); gl.drawArrays(gl.TRIANGLES, 0, ponds.length / 3); gl.bindVertexArray(empty);
     use('rocks'); set({ across: 64, apart: 2.6 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, 64 * 64);
-    const blades = touch ? 84 : 150; use('grass'); set({ across: blades, apart: 0.4 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, blades * blades);
+    const blades = touch ? 84 : 150; if (!flight || me.y - heightAt(me.x, me.z) < 24) { use('grass'); set({ across: blades, apart: 0.4 }); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, blades * blades); }
     use('things'); gl.bindVertexArray(things.id); gl.drawArrays(gl.TRIANGLES, 0, things.count);
     const now_ = kit(), away = (o) => Math.hypot(o.x - me.x, o.z - me.z); // whatever moves is put together again for every picture
     for (const m of marmots) if (m.sunk < 1 && !evening && away(m) < 70) marmot(now_, m);
+    if (flight && flight.h !== null) glider(now_, flight.h);
     if (stone) now_.box([stone.x, stone.y - 0.03, stone.z], stone.spin, [0.13, 0.05, 0.13], 'worn');
     if (now_.out.length) { attach(live, now_.out, gl.DYNAMIC_DRAW); gl.drawArrays(gl.TRIANGLES, 0, live.count); }
     use('line'); gl.bindVertexArray(line); gl.drawArrays(gl.LINE_STRIP, 0, path.length);
@@ -773,7 +845,12 @@
     for (const p of planes) {
       const d = 14000, dir = facing(p.az, p.el), side = [Math.cos(p.az) * p.way, 0, Math.sin(p.az) * p.way], at = eye.map((c, i) => c + dir[i] * d), px = 2 * d / t / Hh * (coarse > 1 ? 1.4 : 2.2), long = p.long * d;
       card(3, at.map((c, i) => c - side[i] * (long / 2 + px * 5) - (i === 1 ? px * 1.7 : 0)), scaled(side, -long), [0, px * 4.4, 0], { chosen: p === chosen ? 1 : 0 });
-      card(2, at.map((c, i) => c - (i === 1 ? px * 2.5 : 0)), scaled(side, px * 9), [0, px * 5, 0], { chosen: p === chosen ? 1 : 0 });
+      card(2, at.map((c, i) => c - (i === 1 ? px * 2.5 : 0)), scaled(side, px * 9), [0, px * 5, 0], { chosen: p === chosen ? 1 : 0, seed: p.long * 37 });
+    }
+    if (meteor) {
+      const d = 14000, { t: u, way, steep } = meteor, head = facing(meteor.az + way * u * 0.32, meteor.el - steep * u * 0.32), tail = facing(meteor.az + way * Math.max(0, u - 0.35) * 0.32, meteor.el - steep * Math.max(0, u - 0.35) * 0.32);
+      gl.depthMask(false); // light, so it gets no outline
+      card(7, eye.map((c, i) => c + (head[i] + tail[i]) / 2 * d), head.map((v, i) => (v - tail[i]) * d), [0, 3 * 2 * d / t / Hh, 0], { chosen: 2.2 * Math.sin(Math.PI * u) }); gl.depthMask(true);
     }
     const off = Math.hypot(TENT[0] - me.x, TENT[2] - me.z); // the tent, seen from up here
     if (off > 70) card(6, [TENT[0], TENT[1] + 0.6 - off * 0.004, TENT[2]], scaled(flat, off * 0.0085), [0, off * 0.0085, 0]);
