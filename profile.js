@@ -1,3 +1,25 @@
+// 8 x 8 ordered dither: tone comes from how many dots are set, not from their colour
+const BAYER = Array.from({ length: 64 }, (_, i) => {
+  let v = 0;
+  for (let b = 0; b < 3; b++) {
+    const x = i >> b & 1, y = i >> (b + 3) & 1;
+    v = v * 4 + (x ^ y) * 2 + y;
+  }
+  return (v + 0.5) / 64;
+});
+
+// altitude in metres to rgb, blended between the CSS stops
+function altitudeTint(cs) {
+  const stops = [[1300, '--forest'], [1700, '--meadow'], [2250, '--rock'], [2650, '--summit']]
+    .map(([m, v]) => [m, cs.getPropertyValue(v).trim().match(/\w\w/g).map((c) => parseInt(c, 16))]);
+  return (m) => {
+    let i = 0;
+    while (i < stops.length - 2 && m > stops[i + 1][0]) i++;
+    const t = Math.max(0, Math.min(1, (m - stops[i][0]) / (stops[i + 1][0] - stops[i][0])));
+    return stops[i][1].map((c, k) => c + (stops[i + 1][1][k] - c) * t);
+  };
+}
+
 // each .profile carries its data as attributes: altitude and heart rate
 // per art column, total distance in km. tools/profile.py generates them.
 document.querySelectorAll('.profile').forEach((wrap) => {
@@ -78,6 +100,7 @@ document.querySelectorAll('.profile').forEach((wrap) => {
   pre.addEventListener('pointerleave', () => { if (!replay) hide(); });
   pre.addEventListener('scroll', () => { if (cursor >= 0) show(cursor); });
   addEventListener('resize', () => { charW = 0; });
+  stipple(pre, prof, bpm);
   const canvas = wrap.parentNode.querySelector('.terrain');
   const colX = (c) => { if (!charW) measure(); return (c + 0.5) * charW; };
   // pointing at the map drives the profile the same way pointing at the profile does
@@ -119,6 +142,70 @@ document.querySelectorAll('.profile').forEach((wrap) => {
   };
   init();
 });
+
+// the ASCII curve redrawn in the terrain's dots: a cut through the mountain
+// with the track (red) as its edge. Dots are denser where the heart beat
+// faster. The text keeps the axis and the size, and stays whole without JS.
+function stipple(pre, prof, bpm) {
+  const W = prof.length, lines = pre.innerHTML.split('\n');
+  const axis = lines.findIndex((line) => line.startsWith("'"));
+  const summit = pre.querySelector('.summit');
+  if (axis < 0 || !summit) return;
+  const peak = prof.indexOf(Math.max(...prof));
+  lines[0] = ' '.repeat(peak) + summit.outerHTML;
+  for (let k = 1; k < axis; k++) lines[k] = '';
+  pre.innerHTML = lines.join('\n');
+  const canvas = document.createElement('canvas');
+  pre.append(canvas);
+
+  const lo = Math.min(...prof), hi = Math.max(...prof);
+  const slow = bpm ? Math.min(...bpm) : 0, fast = bpm ? Math.max(...bpm) : 1;
+  // Catmull-Rom through the column means, which sit at the column centres
+  const curve = (values, x) => {
+    x = Math.max(0, Math.min(W - 1, x * W - 0.5));
+    const i = Math.min(W - 2, Math.floor(x)), t = x - i;
+    const [a, b, c, d] = [-1, 0, 1, 2].map((o) => values[Math.max(0, Math.min(W - 1, i + o))]);
+    return b + t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))) / 2;
+  };
+
+  const draw = () => {
+    const cs = getComputedStyle(pre), lineH = parseFloat(cs.lineHeight);
+    const ruler = document.createElement('span');
+    ruler.textContent = '0'.repeat(W);
+    pre.append(ruler);
+    const cw = ruler.getBoundingClientRect().width;
+    ruler.remove();
+    // from under the summit label down to the axis
+    const ch = lineH * (axis - 0.75), dpr = devicePixelRatio || 1, dot = Math.max(1, Math.round(dpr));
+    canvas.style.cssText = `position:absolute;left:0;top:${lineH * 1.25}px;width:${cw}px;height:${ch}px`;
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    const gx = Math.floor(canvas.width / dot), gy = Math.floor(canvas.height / dot);
+    const ctx = canvas.getContext('2d'), tint = altitudeTint(cs);
+    const top = 2, foot = gy * 0.82; // the lowest point still stands on some ground
+    const row = (m) => foot - (m - lo) / (hi - lo) * (foot - top);
+    for (let c = 0; c < gx; c++) {
+      const x = (c + 0.5) / gx, edge = row(curve(prof, x));
+      const effort = bpm ? Math.max(0, Math.min(1, (curve(bpm, x) - slow) / (fast - slow))) : 0.5;
+      for (let r = Math.max(0, Math.ceil(edge)); r < gy; r++) {
+        const depth = (r - edge) / gy;
+        if ((0.12 + 0.88 * effort) * (1 - 0.75 * depth) < BAYER[(r & 7) * 8 + (c & 7)]) continue;
+        const [R, G, B] = tint(lo + (foot - r) / (foot - top) * (hi - lo));
+        ctx.fillStyle = `rgb(${R | 0} ${G | 0} ${B | 0} / 0.85)`;
+        ctx.fillRect(c * dot, r * dot, dot, dot);
+      }
+    }
+    ctx.beginPath();
+    for (let c = 0; c <= gx; c++) ctx.lineTo(c * dot, row(curve(prof, c / gx)) * dot);
+    ctx.strokeStyle = cs.getPropertyValue('--red');
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  };
+  draw();
+  addEventListener('resize', draw);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+}
 
 // the country around the route as a dotted heightfield, tinted by altitude
 // and hill-shaded, fading out with distance from the track (red). it rises
@@ -164,7 +251,7 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     }
   }
   // Keep the world-space dot spacing comparable across source resolutions.
-  const subdivisions = fine ? cellM / 25 : 4;
+  const subdivisions = cellM / 14;
   const samples = (i, n) => Math.max(0,
     Math.min(Math.floor((n - 1) * subdivisions), Math.ceil((i + 0.5) * subdivisions) - 1)
     - Math.max(0, Math.ceil((i - 0.5) * subdivisions)) + 1);
@@ -178,14 +265,14 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   }
 
   // world: x east, y up, z south (toward the viewer), centred on the track.
-  // The light never moves, so each point's opacity is known up front; split
+  // The light never moves, so each point's density is known up front; split
   // arrays keep the per-frame passes on tightly packed memory.
   const W = route.length / 8, rx0 = route[2], rx1 = route[(W - 1) * 8 + 2];
   let oz = 0;
   for (let k = 1; k < route.length; k += 2) oz += route[k] / (route.length / 2);
   const ox = (rx0 + rx1) / 2, mid = (hi - lo) / cellM * EX / 2;
   const PT = new Float32Array(count * 3), st = 1 / subdivisions; // x, y, z
-  const fades = new Float32Array(count), opacity = new Float64Array(count), level = new Uint8Array(count);
+  const fades = new Float32Array(count), density = new Float32Array(count), level = new Uint8Array(count);
   const AZ = -2.45, EL = 0.8;
   const L = [Math.cos(EL) * Math.cos(AZ), Math.sin(EL), Math.cos(EL) * Math.sin(AZ)];
   let n = 0;
@@ -200,7 +287,9 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       const lit = Math.max(0, nx * L[0] + L[1] + nz * L[2]) / Math.sqrt(nx * nx + 1 + nz * nz);
       PT[n * 3] = x - ox; PT[n * 3 + 1] = h - mid; PT[n * 3 + 2] = y - oz;
       fades[n] = f * f * (3 - 2 * f);
-      opacity[n] = (lit > 0.75 ? 0.3 : lit > 0.45 ? 0.6 : 0.9) * (0.5 + 0.5 * fades[n]);
+      // Share of dots set: dense in shadow, sparse in full light. On black the
+      // same dots glow, which reads as light from the opposite side.
+      density[n] = fades[n] * (1 - 0.88 * Math.max(0, Math.min(1, (lit - 0.3) / 0.62)));
       level[n++] = Math.round(h / (2 * mid) * 255);
     }
   }
@@ -213,8 +302,7 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     }
   }
 
-  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
-  const PITCH = 0.75, SWAY = 0.3, RISE = 2800, P = 2;
+  const PITCH = 0.75, SWAY = 0.3, RISE = 2800;
   // A row's convex hull fits the figure at any rotation without scanning every dot.
   const boundsPoints = [];
   for (let start = 0; start < PT.length;) {
@@ -274,38 +362,18 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
   });
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let still = motion.matches;
-  let ctx, img, pixels, pixelX, pixelY, dpr, cw, ch, s, cx, cy0, gx, gy, zbuf, win, red, ink;
+  let ctx, img, pixels, dpr, dot, P, cw, ch, s, cx, cy0, gx, gy, zbuf, win, red, ink;
   const colors = new Uint32Array(256);
-  const alpha = new Uint8ClampedArray(4), alphaWord = new Uint32Array(alpha.buffer);
-  const tones = new Uint32Array(count); // finished pixel per point, at the unfolding of `toned`
-  let toned = -1;
+  const bytes = new Uint8Array(colors.buffer);
 
-  // altitude tints between the CSS stops, one rgb triple per altitude byte
-  const hex = (v) => v.trim().match(/\w\w/g).map((c) => parseInt(c, 16));
   const tints = () => {
     const cs = getComputedStyle(document.body);
-    const stops = [[1300, '--forest'], [1700, '--meadow'], [2250, '--rock'], [2650, '--summit']]
-      .map(([m, v]) => [m, hex(cs.getPropertyValue(v))]);
-    const bytes = new Uint8Array(colors.buffer);
+    const tint = altitudeTint(cs);
     for (let b = 0; b < 256; b++) {
-      const m = lo + b / 255 * (hi - lo);
-      let i = 0;
-      while (i < stops.length - 2 && m > stops[i + 1][0]) i++;
-      const t = Math.max(0, Math.min(1, (m - stops[i][0]) / (stops[i + 1][0] - stops[i][0])));
-      for (let c = 0; c < 3; c++) bytes[b * 4 + c] = stops[i][1][c] + (stops[i + 1][1][c] - stops[i][1][c]) * t;
+      bytes.set(tint(lo + b / 255 * (hi - lo)), b * 4);
     }
     red = cs.getPropertyValue('--red');
     ink = cs.getPropertyValue('--faint');
-    toned = -1;
-  };
-  const tone = (map) => {
-    const dim = (1 - 0.82 * map) * 255;
-    for (let n = 0; n < count; n++) {
-      // Byte views retain native endianness and Uint8Clamped alpha rounding.
-      alpha[3] = opacity[n] * dim;
-      tones[n] = colors[level[n]] | alphaWord[0];
-    }
-    toned = map;
   };
 
   const size = () => {
@@ -314,6 +382,8 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     // The DEM is about 2.1:1, so half the width still fits the unfolded map.
     ch = Math.round(Math.max(220, Math.min(360, cw * 0.5)));
     dpr = devicePixelRatio || 1;
+    dot = Math.max(1, Math.round(dpr)); // whole device pixels, so dots stay crisp
+    P = dot / dpr;
     canvas.width = Math.round(cw * dpr);
     canvas.height = Math.round(ch * dpr);
     canvas.style.height = ch + 'px';
@@ -321,12 +391,10 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     img = ctx.createImageData(canvas.width, canvas.height);
     pixels = new Uint32Array(img.data.buffer);
-    gx = Math.ceil(cw / P);
-    gy = Math.ceil(ch / P);
+    gx = Math.floor(canvas.width / dot);
+    gy = Math.floor(canvas.height / dot);
     zbuf = new Float32Array(gx * gy);
     win = new Int32Array(gx * gy);
-    pixelX = Uint32Array.from({ length: gx }, (_, c) => Math.round(c * P * dpr));
-    pixelY = Uint32Array.from({ length: gy }, (_, r) => Math.round(r * P * dpr) * img.width);
   };
 
   // view state. the hand sets values directly; keys, clicks and the wheel set
@@ -399,17 +467,23 @@ function terrain(canvas, dem, route, pre, colX, getCursor, pick, reveal) {
       const g = (r * width + c) | 0, z = X * zx + Yw * zy + Z * zz;
       if (z > depth[g]) { depth[g] = z; winner[g] = n; }
     }
-    // dots straight into a pixel buffer: each one needs its own colour
-    if (toned !== map) tone(map);
-    const out = pixels, iw = img.width, ds = Math.max(1, Math.round(1.5 * dpr));
+    // dots straight into a pixel buffer, one colour per altitude byte
+    for (let b = 3; b < bytes.length; b += 4) bytes[b] = 217 * (1 - 0.82 * map);
+    const out = pixels, iw = img.width, ds = dot, tone = colors, bayer = BAYER;
     out.fill(0);
     for (let r = 0, g = 0; r < height; r++) {
       for (let c = 0; c < width; c++, g++) {
-        if (depth[g] === -Infinity) continue;
-        const n = winner[g];
-        if (fades[n] < BAYER[(r & 3) * 4 + (c & 3)]) continue; // ordered dither thins the fade
-        const rgba = tones[n];
-        for (let yy = 0, row = pixelY[r] + pixelX[c]; yy < ds; yy++, row += iw) {
+        let from = g;
+        if (depth[g] === -Infinity) {
+          // Steep slopes leave pinholes between points; close them from a neighbour.
+          if (r > 0 && r < height - 1 && depth[g - width] > -Infinity && depth[g + width] > -Infinity) from = g - width;
+          else if (c > 0 && c < width - 1 && depth[g - 1] > -Infinity && depth[g + 1] > -Infinity) from = g - 1;
+          else continue;
+        }
+        const n = winner[from];
+        if (density[n] < bayer[(r & 7) * 8 + (c & 7)]) continue;
+        const rgba = tone[level[n]];
+        for (let yy = 0, row = (r * iw + c) * ds; yy < ds; yy++, row += iw) {
           for (let xx = 0; xx < ds; xx++) out[row + xx] = rgba;
         }
       }
