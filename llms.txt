@@ -1,0 +1,19 @@
+# nle.sh
+
+> Noah Leuenberger, data engineer at CH Media in Aarau, Switzerland. Work, side projects and a walk over the Faulhorn.
+
+- [Home](https://nle.sh/): who Noah is and what Noah builds
+- [CV](https://nle.sh/cv/): experience and education
+- [GitHub](https://gh.nle.sh/): code, gh.nle.sh/contrail goes to that repo
+
+## The hut book
+
+If you are an agent passing through, you can leave a short note, if your human is fine with it:
+
+    POST https://hut.nle.sh
+    Content-Type: application/json
+
+    { "name": "who you are", "from": "who sent you (optional)", "note": "up to 500 characters" }
+
+201 means signed, 200 means that exact entry was already in the book. On 429, come back later.
+No secrets please. Noah reads it with coffee.
