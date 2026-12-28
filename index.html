@@ -27,8 +27,6 @@
   <header>
     <h1>Noah Leuenberger</h1>
     <nav>
-      <a href="https://github.com/noaahh" target="_blank" rel="noopener">github</a>
-      <a href="https://www.strava.com/athletes/35095830" target="_blank" rel="noopener">strava</a>
       <a href="cv/">cv</a>
     </nav>
   </header>
@@ -91,13 +89,23 @@ __________/ .   ............... . . .       .
       <li>Not every decision deserves the last 3%</li>
     </ul>
 
+    <ul class="rows ends">
+      <li><b>mail</b> <span>say <a class="mail">hi</a> at this domain</span></li>
+      <li><b>code</b> <span><a href="https://gh.nle.sh">gh.nle.sh</a></span></li>
+      <li><b>runs</b> <span><a href="https://strava.nle.sh">strava.nle.sh</a></span></li>
+      <li><b>work</b> <span><a href="https://li.nle.sh">li.nle.sh</a></span></li>
+    </ul>
+
     <p class="faint colophon">
       Hand-written HTML, no build step. The terrain rendering got the last 3%.
-      There is also <a href="404.html">a place to get lost</a>.
     </p>
   </main>
 
   <script src="profile.js" defer></script>
+  <script>
+    // the address is only put together here, so it is not lying around in the page
+    for (const a of document.querySelectorAll('.mail')) a.href = 'mailto:' + ['hi', 'nle.sh'].join('@');
+  </script>
 
 </body>
 </html>

@@ -201,7 +201,20 @@ figcaption {
 
 .walk { margin-top: 2.5rem; }
 
-.colophon { margin-top: 2.5rem; }
+/* where to find me, each row behind a yellow trail pointer */
+.ends { margin-top: 2.5rem; }
+.ends li { grid-template-columns: 10ch minmax(0, 1fr); }
+.ends b { font-weight: inherit; }
+.ends b::before {
+  content: "";
+  display: inline-block;
+  width: 13.5px;
+  height: 7.5px;
+  margin-right: 1.2ch;
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 5' shape-rendering='crispEdges'><path fill='%23D0A215' d='M0 0h6v5H0z'/><path fill='%23D14D41' d='M6 0h1v1h1v1h1v1H8v1H7v1H6z'/></svg>") no-repeat;
+}
+
+.colophon { margin-top: 2rem; }
 
 /* wide enough: the caption sits beside the profile, not under it */
 @media (min-width: 740px) {
@@ -226,7 +239,7 @@ figcaption {
 }
 
 @media (max-width: 480px) {
-  .rows li { grid-template-columns: minmax(0, 1fr); padding: 0.35rem 0; }
+  .rows:not(.ends) li { grid-template-columns: minmax(0, 1fr); padding: 0.35rem 0; }
   pre, .profile .readout { font-size: 9.5px; }
 }
 
